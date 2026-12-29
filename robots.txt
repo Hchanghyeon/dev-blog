@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-Sitemap: https://hchanghyeon.github.io/dev-blog/sitemap-index.xml
-Host: https://hchanghyeon.github.io
