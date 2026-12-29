@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>쿠버네티스는 무엇을 대신해 줄까 | 황창구리의 기록</title><link rel="canonical" href="https://hchanghyeon.github.io/dev-blog/kubernetes/"><link rel="icon" href="/dev-blog/face-s.webp">
+<meta property="og:type" content="article"><meta property="og:site_name" content="황창구리의 기록"><meta property="og:url" content="https://hchanghyeon.github.io/dev-blog/kubernetes/"><meta property="og:title" content="쿠버네티스는 무엇을 대신해 줄까"><meta property="og:description" content="서버 여러 대에서 컨테이너를 대신 관리해 주는 쿠버네티스가 어떤 방식으로 움직이고 무엇으로 이루어져 있는지에 대해 정리한 글입니다."><meta property="og:image" content="https://hchanghyeon.github.io/dev-blog/img/s-kubernetes.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="750"><meta name="twitter:card" content="summary_large_image">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="서버 여러 대에서 컨테이너를 대신 관리해 주는 쿠버네티스가 어떤 방식으로 움직이고 무엇으로 이루어져 있는지에 대해 정리한 글입니다.">
+<link rel="stylesheet" href="/dev-blog/site.css"></head>
+<body>
+<header id="top"><div class="bar"><a href="/dev-blog/" aria-label="황창구리의 기록 첫 화면"><img src="/dev-blog/face-s.webp" width="36" height="36" alt=""></a><button type="button" id="open" aria-haspopup="dialog" aria-label="메뉴 열기"><i></i><i></i><i></i></button></div></header>
+<dialog id="menu" aria-label="메뉴"><div class="head"><div class="bar"><span></span><button type="button" id="close" aria-label="메뉴 닫기"><i></i><i></i></button></div>
+<input id="q" type="search" placeholder="글 찾기" aria-label="글 찾기" autocomplete="off"></div>
+<div class="list"><div id="found" aria-live="polite"></div><nav aria-label="글"><section><h2><a href="/dev-blog/dev/" data-v="dev">개발<small>3</small></a></h2><a class="item" href="/dev-blog/15/" data-v="post-15"><img src="/dev-blog/img/m-15.webp" width="72" height="45" loading="lazy" alt=""><span>중심 좌표로부터 특정 거리에 속하는 데이터 불러오기</span></a><a class="item" href="/dev-blog/5/" data-v="post-5"><img src="/dev-blog/img/m-5.webp" width="72" height="45" loading="lazy" alt=""><span>공연 예매시 발생하는 좌석 동시성 문제 해결하기</span></a><a class="item" href="/dev-blog/4/" data-v="post-4"><img src="/dev-blog/img/m-4.webp" width="72" height="45" loading="lazy" alt=""><span>서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법</span></a></section><section><h2><a href="/dev-blog/retro/" data-v="retro">회고<small>1</small></a></h2><a class="item" href="/dev-blog/20s-review/" data-v="post-20s-review"><img src="/dev-blog/img/m-20s-review.webp" width="72" height="45" loading="lazy" alt=""><span>개발자가 되기 전 나의 10년 회고록</span></a></section><section><h2><a href="/dev-blog/study/" data-v="study">공부<small>17</small></a></h2><a class="item" href="/dev-blog/hypervisor/" data-v="post-hypervisor"><img src="/dev-blog/img/m-hypervisor.webp" width="72" height="45" loading="lazy" alt=""><span>가상화와 하이퍼바이저</span></a><a class="item" href="/dev-blog/kvm-qemu/" data-v="post-kvm-qemu"><img src="/dev-blog/img/m-kvm-qemu.webp" width="72" height="45" loading="lazy" alt=""><span>KVM과 QEMU</span></a><a class="item" href="/dev-blog/openstack/" data-v="post-openstack"><img src="/dev-blog/img/m-openstack.webp" width="72" height="45" loading="lazy" alt=""><span>클라우드와 OpenStack</span></a><a class="rest" href="/dev-blog/study/">공부 글 17개 모두 보기</a></section></nav></div>
+<p class="links"><a href="/dev-blog/all/" data-v="all">글 전체</a><a href="/dev-blog/about/" data-v="about">소개</a><a href="https://github.com/Hchanghyeon">GitHub</a></p></dialog>
+<main><header class="top post study"><div class="in"><div><p><a href="/dev-blog/study/">공부 · 클라우드 기초 17편</a></p><h1>쿠버네티스는 무엇을 대신해 줄까</h1><p>2026.12.29</p><p class="made">AI와 함께 공식 문서와 국내외 기술 블로그 같은 레퍼런스를 바탕으로 정리한 글입니다.</p></div><img class="still" src="/dev-blog/img/m-kubernetes.webp" width="1440" height="900" alt=""></div></header><article class="yb-prose in has-say"><p><a href="/dev-blog/container-network/">지난 글</a>까지는 서버 한 대 안에서 컨테이너를 만들고 연결하는 방법에 대해서 알아봤습니다. 그리고 마지막에 질문이 하나 남아 있었는데요. <strong>컨테이너가 수백 개, 서버가 여러 대가 되면 누가 관리하는 걸까요?</strong> 이번 글에서는 이 일을 맡는 쿠버네티스에 대해서 이야기해보고자 합니다.</p>
+<h2>컨테이너가 많아지면 무슨 일이 생길까?</h2>
+<p>서버 열 대에 컨테이너 수백 개를 띄워 두고 사람이 직접 관리한다고 가정해보겠습니다. 그럼 이런 일들이 계속해서 생기게 됩니다.</p>
+<ol>
+<li>새 컨테이너를 띄울 때마다 자리가 남은 서버를 찾아야 합니다.</li>
+<li>새벽에 컨테이너 하나가 죽으면 누군가 일어나서 다시 켜야 합니다.</li>
+<li>서버 한 대가 고장 나면 그 위에 있던 컨테이너를 모두 다른 서버로 옮겨야 합니다.</li>
+<li>새 버전이 나오면 서비스가 끊기지 않게 하나씩 바꿔야 합니다.</li>
+</ol>
+<p>하나하나는 어렵지 않지만 수백 개라면 이야기가 달라지겠죠? 이런 일을 대신 맡아 주는 프로그램을 <dfn tabindex="0" role="button" aria-describedby="say-kubernetes-1">오케스트레이션</dfn> 도구라고 하고, 그중 하나가 바로 <strong>쿠버네티스</strong>(Kubernetes)입니다. 죽은 컨테이너를 다시 켜고, 자리를 찾아 넣고, 새 버전으로 조금씩 바꾸는 일이 모두 쿠버네티스가 해주는 일에 들어 있습니다.⁠<sup><a href="https://kubernetes.io/docs/concepts/overview/">[1]</a></sup></p>
+<p>참고로 이름은 배의 키를 잡는 조타수를 뜻하는 그리스어에서 왔습니다. 줄여서 <strong>K8s</strong>라고도 쓰는데, K와 s 사이에 글자가 8개 있다는 뜻입니다. 구글이 2014년에 <dfn tabindex="0" role="button" aria-describedby="say-kubernetes-2">오픈소스</dfn>로 공개했습니다.⁠<sup><a href="https://kubernetes.io/docs/concepts/overview/">[1]</a></sup></p>
+<p>그런데 구글은 왜 이런 도구를 만들었을까요? 구글은 그전부터 <strong>보그</strong>(Borg)라는 시스템으로 사내의 거의 모든 일을 컨테이너로 돌리고 있었고, 거기서 배운 것을 담아서 쿠버네티스를 만들었습니다.⁠<sup><a href="https://kubernetes.io/blog/2015/04/borg-predecessor-to-kubernetes/">[2]</a></sup> 만든 사람 중 한 명이 들려주는 계기도 재미있는데요. 클라우드에서 VM을 빌려주기 시작하고 보니, 고객들이 CPU를 많이 빌려 두고도 실제로는 아주 조금만 쓰고 있었다고 합니다.⁠<sup><a href="https://cloud.google.com/blog/products/containers-kubernetes/from-google-to-the-world-the-kubernetes-origin-story">[3]</a></sup> 빌린 서버에 앱을 촘촘하게 담아 주는 일을 대신해 줄 무언가가 필요했던 거죠!</p>
+<h2>시키는 대신 원하는 상태를 적어 둔다</h2>
+<p>쿠버네티스를 이해할 때 가장 중요한 부분은 <strong>부탁하는 방식</strong>입니다. 에어컨을 떠올려 보겠습니다. 우리는 에어컨에게 "지금 찬바람을 3분 틀고 멈춰"라고 하지 않고, 그냥 희망 온도를 24도로 맞춰 둡니다. 그럼 에어컨이 지금 온도를 계속 재면서 알아서 켜지고 꺼지는 거죠!</p>
+<p>쿠버네티스도 똑같습니다. "컨테이너를 하나 켜라"라고 시키는 것이 아니라 "이 컨테이너가 3개 떠 있어야 한다"라고 적어 둡니다. 공식 문서에서도 온도 조절기에 비유해서 설명하고 있습니다.⁠<sup><a href="https://kubernetes.io/docs/concepts/architecture/controller/">[4]</a></sup></p>
+<img src="/dev-blog/img/kubernetes-1.webp" width="1360" height="844" loading="lazy" decoding="async" alt="적어 둔 상태는 3개이고 지금 상태는 2개라서, 가운데의 컨트롤러가 둘을 비교하고 하나를 더 만드는 그림">
+<p><strong>동작 방식</strong></p>
+<ol>
+<li><strong>적어 둔 상태를 봅니다.</strong> 이것을 <strong>원하는 상태</strong>(desired state)라고 합니다. 여기서는 3개입니다.</li>
+<li><strong>지금 상태를 봅니다.</strong> 이것을 <strong>현재 상태</strong>(current state)라고 합니다. 하나가 죽어서 2개라고 해보겠습니다.</li>
+<li><strong>차이가 있으면 맞춥니다.</strong> 하나가 모자라니 하나를 더 만들게 됩니다.</li>
+<li><strong>다시 1번으로 돌아갑니다.</strong></li>
+</ol>
+<p>이렇게 계속 비교하고 맞추는 일을 하는 프로그램을 <strong>컨트롤러</strong>라고 합니다.⁠<sup><a href="https://kubernetes.io/docs/concepts/architecture/controller/">[4]</a></sup> <u>한 번 시키고 끝나는 것이 아니라 계속 지켜보면서 맞춘다는 점이 핵심입니다.</u> 그래서 새벽에 컨테이너가 죽더라도 사람이 일어날 필요가 없는 것이죠.</p>
+<h2>그럼 어떻게 적을까?</h2>
+<p>원하는 상태는 보통 <dfn tabindex="0" role="button" aria-describedby="say-kubernetes-3">YAML</dfn> 파일로 적습니다. 아래는 공식 문서에 있는 예시로, 웹 서버인 <dfn tabindex="0" role="button" aria-describedby="say-kubernetes-4">nginx</dfn>를 3개 띄워 달라는 내용입니다.⁠<sup><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">[5]</a></sup></p>
+<figure class="yb-code"><figcaption><span><i class="badge" style="--line:#C77DBB;--fill:#3B2A3A" aria-hidden="true" data-t="Y"></i>YAML</span><button type="button">복사</button></figcaption><pre tabindex="0"><code><span class="l"><span class="k">apiVersion</span>: apps/v1</span><span class="l"><span class="k">kind</span>: Deployment</span><span class="l"><span class="k">metadata</span>:</span><span class="l">  <span class="k">name</span>: nginx-deployment</span><span class="l">  <span class="k">labels</span>:</span><span class="l">    <span class="k">app</span>: nginx</span><span class="l"><span class="k">spec</span>:</span><span class="l">  <span class="k">replicas</span>: <span class="n">3</span></span><span class="l">  <span class="k">selector</span>:</span><span class="l">    <span class="k">matchLabels</span>:</span><span class="l">      <span class="k">app</span>: nginx</span><span class="l">  <span class="k">template</span>:</span><span class="l">    <span class="k">metadata</span>:</span><span class="l">      <span class="k">labels</span>:</span><span class="l">        <span class="k">app</span>: nginx</span><span class="l">    <span class="k">spec</span>:</span><span class="l">      <span class="k">containers</span>:</span><span class="l">      - <span class="k">name</span>: nginx</span><span class="l">        <span class="k">image</span>: nginx:1.14.2</span><span class="l">        <span class="k">ports</span>:</span><span class="l">        - <span class="k">containerPort</span>: <span class="n">80</span></span></code></pre></figure>
+<p>처음 보면 길어 보이지만 지금은 네 줄만 보시면 됩니다.</p>
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>적은 것</th>
+<th>뜻</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>kind: Deployment</code></td>
+<td>같은 것을 여러 개 띄우고 관리해 달라</td>
+</tr>
+<tr>
+<td><code>replicas: 3</code></td>
+<td>3개가 떠 있어야 한다</td>
+</tr>
+<tr>
+<td><code>image: nginx:1.14.2</code></td>
+<td><a href="/dev-blog/container-image/">이미지</a>는 이것을 쓴다</td>
+</tr>
+<tr>
+<td><code>app: nginx</code></td>
+<td>이 묶음을 알아볼 때 쓰는 <dfn tabindex="0" role="button" aria-describedby="say-kubernetes-5">라벨</dfn></td>
+</tr>
+</tbody>
+</table></div>
+<p>여기에는 어느 서버에 띄울지, 어떤 순서로 만들지가 적혀 있지 않습니다. <u>결과만 적고 방법은 쿠버네티스에게 맡기는 거죠!</u></p>
+<p>그리고 쿠버네티스는 컨테이너를 하나씩 바로 다루지 않고 <strong>Pod</strong>라는 단위로 감싸서 다룹니다. 가장 흔한 모습은 Pod 하나에 컨테이너 하나가 들어 있는 것입니다.⁠<sup><a href="https://kubernetes.io/docs/concepts/workloads/pods/">[6]</a></sup> 우선은 "컨테이너를 담는 봉투" 정도로 생각하시면 되고, 자세한 내용은 다음 글에서 알아보도록 하겠습니다.</p>
+<h2>쿠버네티스는 무엇으로 이루어져 있을까?</h2>
+<p>쿠버네티스로 묶인 서버들을 통틀어서 <strong>클러스터</strong>라고 합니다. 클러스터 안에서 서버는 두 가지 역할로 나뉩니다.⁠<sup><a href="https://kubernetes.io/docs/concepts/overview/components/">[7]</a></sup></p>
+<img src="/dev-blog/img/kubernetes-2.webp" width="1360" height="828" loading="lazy" decoding="async" alt="왼쪽 컨트롤 플레인에 API 서버, etcd, 스케줄러, 컨트롤러가 있고 오른쪽 노드 두 대에는 Pod가 올라가 있는 그림">
+<ul>
+<li><strong>컨트롤 플레인</strong>: 지시하는 쪽입니다. 무엇을 어디에 띄울지 정하고 상태를 지켜봅니다.</li>
+<li><strong>노드</strong>: Pod가 실제로 도는 서버입니다. 실제 서버일 수도 있고 VM일 수도 있습니다.⁠<sup><a href="https://kubernetes.io/docs/concepts/architecture/nodes/">[8]</a></sup></li>
+</ul>
+<p>어디서 본 것 같지 않으신가요? <a href="/dev-blog/openstack/">클라우드와 OpenStack</a>에서 본 컨트롤러 노드와 컴퓨트 노드의 구성과 매우 비슷합니다! 이 비교는 아래에서 다시 해보도록 하고, 우선 하나씩 살펴보겠습니다.</p>
+<h2>컨트롤 플레인: 지시하는 쪽</h2>
+<p>컨트롤 플레인에는 네 가지가 있습니다.⁠<sup><a href="https://kubernetes.io/docs/concepts/overview/components/">[7]</a></sup></p>
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>이름</th>
+<th>하는 일</th>
+<th>회사라면</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>API 서버</strong></td>
+<td>모든 요청이 들어오고 나가는 창구</td>
+<td>접수 창구</td>
+</tr>
+<tr>
+<td><strong>etcd</strong></td>
+<td>클러스터의 모든 상태를 적어 두는 <dfn tabindex="0" role="button" aria-describedby="say-kubernetes-6">키-값 저장소</dfn></td>
+<td>장부</td>
+</tr>
+<tr>
+<td><strong>스케줄러</strong></td>
+<td>아직 자리가 없는 Pod를 어느 노드에 둘지 결정</td>
+<td>자리 배정 담당</td>
+</tr>
+<tr>
+<td><strong>컨트롤러 매니저</strong></td>
+<td>위에서 본 컨트롤러 여러 개를 모아서 실행</td>
+<td>점검 담당</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote class="q-big"><p><strong>그럼 이 넷은 서로 어떻게 이야기할까요?</strong></p></blockquote>
+<p>서로 직접 연락하지 않습니다! 노드든 스케줄러든 모두 가운데에 있는 API 서버하고만 이야기하는데요. 공식 문서에서는 이것을 자전거 바퀴에 비유해서 "허브 앤드 스포크"라고 부릅니다.⁠<sup><a href="https://kubernetes.io/docs/concepts/architecture/control-plane-node-communication/">[9]</a></sup></p>
+<img src="/dev-blog/img/kubernetes-3.webp" width="1360" height="1076" loading="lazy" decoding="async" alt="가운데 API 서버를 중심으로 사용자, etcd, 스케줄러, 컨트롤러, 노드의 kubelet이 각각 연결된 그림">
+<p>예를 들어 컨트롤러는 Pod가 모자란 것을 발견해도 노드에 직접 찾아가서 만들지 않습니다. API 서버에 "Pod가 하나 더 필요하다"라고 적어 달라고 할 뿐이고, 그 글을 본 다른 담당이 자기 일을 이어서 하게 됩니다.⁠<sup><a href="https://kubernetes.io/docs/concepts/architecture/controller/">[4]</a></sup> 사무실 가운데에 게시판이 하나 있고, 모두가 그 게시판만 보면서 일한다고 생각하시면 됩니다.</p>
+<blockquote class="q-big"><p><strong>그럼 담당들은 새 글이 올라왔는지 계속 물어봐야 할까요?</strong></p></blockquote>
+<p>그러면 접수 창구가 금방 바빠지겠죠? 그래서 <strong>watch</strong>라는 방법을 씁니다. "제가 마지막으로 본 글 다음부터 바뀐 것만 알려 주세요"라고 한 번 부탁해 두면, 바뀔 때마다 API 서버가 알려 주는 방식입니다.⁠<sup><a href="https://kubernetes.io/docs/reference/using-api/api-concepts/">[10]</a></sup></p>
+<p>카카오페이의 기술 블로그에서는 이 구조를 레스토랑에 비유하는데요. 요리사들은 점장하고만 이야기하고, 점장은 주문서가 바뀔 때마다 요리사들에게 알려 줍니다. 파스타 두 개 중 하나를 바닥에 쏟더라도 주문서에는 여전히 2개라고 적혀 있으니, 하나를 다시 만들게 되는 거죠!⁠<sup><a href="https://tech.kakaopay.com/post/jack-k8s-internals-part-1/">[11]</a></sup></p>
+<blockquote class="q-big"><p><strong>왜 굳이 이렇게 나눠 두었을까요?</strong></p></blockquote>
+<p>컨트롤러 하나가 멈춰도 나머지는 계속 자기 일을 할 수 있기 때문입니다.⁠<sup><a href="https://kubernetes.io/docs/concepts/architecture/controller/">[4]</a></sup> 다시 켜지면 게시판에 적힌 내용을 보고 이어서 하면 되는 것이죠.</p>
+<h2>노드: 실제로 돌리는 쪽</h2>
+<p>그럼 이번에는 노드 한 대의 안쪽을 들여다보겠습니다.⁠<sup><a href="https://kubernetes.io/docs/concepts/overview/components/">[7]</a></sup></p>
+<img src="/dev-blog/img/kubernetes-4.webp" width="1360" height="792" loading="lazy" decoding="async" alt="노드 한 대에서 리눅스 위에 kubelet, 컨테이너 런타임, kube-proxy가 있고 그 위에 Pod 세 개가 올라간 그림">
+<ul>
+<li><strong>kubelet</strong>: 노드마다 한 명씩 있는 관리인입니다. 이 노드에 떠 있어야 할 Pod를 확인하고, 제대로 돌고 있는지 살핍니다.</li>
+<li><strong>컨테이너 런타임</strong>: 컨테이너를 실제로 만들고 실행합니다. <a href="/dev-blog/container-runtime/">컨테이너 런타임</a> 글에서 본 containerd가 바로 이 자리에 들어갑니다.</li>
+<li><strong>kube-proxy</strong>: Pod로 가는 네트워크 규칙을 관리합니다. 네트워크 구성에 따라서 다른 프로그램이 이 일을 대신하기도 합니다.⁠<sup><a href="https://kubernetes.io/docs/concepts/architecture/">[12]</a></sup></li>
+</ul>
+<p>여기서 알 수 있는 것은 쿠버네티스가 컨테이너를 직접 만드는 기술은 아니라는 점입니다. <u>컨테이너는 여전히 런타임이 만들고, 쿠버네티스는 무엇을 어디에 몇 개 둘지를 맡습니다.</u> 앞의 글에서 알아본 <a href="/dev-blog/container/">네임스페이스와 cgroup</a>도 그대로 쓰이고 있습니다.</p>
+<h2>서버가 한 대 고장 나면 어떻게 될까?</h2>
+<p>이제 등장인물이 모두 나왔으니 처음에 있던 걱정거리 하나를 풀어보겠습니다. 노드 3대에 Pod가 하나씩 떠 있는데 2번 노드가 갑자기 꺼졌다고 가정해보겠습니다.</p>
+<img src="/dev-blog/img/kubernetes-5.webp" width="1360" height="890" loading="lazy" decoding="async" alt="위쪽은 노드 세 대에 Pod가 하나씩 있다가 2번 노드가 꺼진 모습, 아래쪽은 3번 노드에 새 Pod가 만들어져 다시 3개가 된 모습을 나타낸 그림">
+<ol>
+<li>2번 노드의 kubelet에서 오던 소식이 끊깁니다. 기본 설정에서는 50초 동안 소식이 없으면 컨트롤 플레인이 이 노드를 비정상으로 표시합니다.⁠<sup><a href="https://kubernetes.io/docs/reference/command-line-tools-reference/kube-controller-manager/">[13]</a></sup></li>
+<li>기본 설정에서는 5분을 기다려도 돌아오지 않으면 그 노드에 있던 Pod를 내보내는 절차를 시작합니다.⁠<sup><a href="https://kubernetes.io/docs/concepts/architecture/nodes/">[8]</a></sup></li>
+<li>Pod가 3개보다 모자라니 컨트롤러가 새 Pod를 만들어 달라고 합니다.</li>
+<li>스케줄러가 살아 있는 노드 중에서 자리를 정하고, 그 노드에서 Pod가 켜집니다.</li>
+</ol>
+<p>여기서 헷갈리면 안 되는 부분이 있는데요. 2번 노드에 있던 Pod가 <strong>옮겨 간 것이 아닙니다.</strong> 원래 Pod는 버리고 똑같은 것을 <strong>새로 만든 것</strong>입니다.⁠<sup><a href="https://kubernetes.io/docs/concepts/workloads/pods/">[6]</a></sup> <a href="/dev-blog/live-migration/">라이브 마이그레이션</a>에서는 VM을 켜 둔 채로 메모리까지 옮겼지만, 여기서는 다시 만드는 쪽을 선택한 것이죠. 그래서 컨테이너 안에만 저장해 둔 파일은 같이 사라지게 됩니다.</p>
+<p>그리고 새 Pod가 켜질 때까지 몇 분 동안은 남은 2개가 요청을 나눠서 받게 됩니다. 처음부터 하나만 띄워 두었다면 그동안 서비스가 멈추게 되겠죠? 자동으로 다시 만들어 준다고 해도 2개 이상 띄워 두는 이유가 여기에 있습니다.</p>
+<h2>게시판이 멈추면 서비스도 멈출까?</h2>
+<p>이번에는 노드가 아니라 컨트롤 플레인이 꺼졌다고 가정해보겠습니다. 모두가 게시판만 보고 일한다고 했으니 전부 멈춰 버릴 것 같지 않으신가요?</p>
+<p>다행히 이미 돌고 있는 Pod는 그대로 돌아갑니다. 대신 새로 만들거나 고치는 일을 할 수 없게 됩니다.⁠<sup><a href="https://kubernetes.io/docs/tasks/debug/debug-cluster/">[14]</a></sup> etcd가 꺼지는 일을 몇 번 겪었다는 Julia Evans의 글에서도 돌던 코드는 계속 돌았고, 다시 켜지자 밀린 일을 따라잡았다고 합니다.⁠<sup><a href="https://jvns.ca/blog/2017/10/05/reasons-kubernetes-is-cool/">[15]</a></sup> <u>컨트롤 플레인이 멈춰도 돌던 앱은 돌지만, 바꾸는 일은 모두 멈춥니다.</u></p>
+<p>그렇다고 안심할 수만은 없습니다. 2024년 12월에는 OpenAI의 서비스가 네 시간 넘게 제대로 동작하지 못했는데요. 새로 넣은 관측 도구 때문에 노드 수천 대가 한꺼번에 무거운 요청을 보내면서 컨트롤 플레인이 쓰러졌습니다. 앱끼리 서로를 이름으로 찾는 기능(DNS)이 컨트롤 플레인에 기대고 있어서 앱도 서로를 찾지 못하게 되었고, 되돌리는 명령을 받아 줄 API 서버까지 쓰러져 있어서 복구도 늦어졌다고 합니다.⁠<sup><a href="https://status.openai.com/incidents/ctrsv3lwd797">[16]</a></sup></p>
+<p>그래서 공식 문서에서는 장부인 etcd를 홀수 대로 묶어 두고 주기적으로 백업하도록 안내하고 있습니다.⁠<sup><a href="https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/">[17]</a></sup> 카카오의 사내 쿠버네티스 서비스도 클러스터마다 하루에 한 번 etcd를 백업하고 최근 5일 치를 보관한다고 합니다.⁠<sup><a href="https://tech.kakao.com/2021/12/20/kubernetes-etcd">[18]</a></sup> 무엇을 몇 개 띄워야 하는지가 모두 이 장부에 적혀 있기 때문입니다.</p>
+<h2>OpenStack과는 무엇이 다를까?</h2>
+<p>앞에서 구성이 비슷하다고 했으니 나란히 놓고 비교해보겠습니다. 역할이 비슷하다는 뜻이고, 완전히 같은 프로그램이라는 뜻은 아닙니다.</p>
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>하는 일</th>
+<th>OpenStack</th>
+<th>쿠버네티스</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>요청 받기</td>
+<td>Nova API</td>
+<td>API 서버</td>
+</tr>
+<tr>
+<td>상태 적어 두기</td>
+<td>MySQL, MariaDB</td>
+<td>etcd</td>
+</tr>
+<tr>
+<td>자리 정하기</td>
+<td>nova-scheduler</td>
+<td>스케줄러</td>
+</tr>
+<tr>
+<td>서버마다 있는 작업자</td>
+<td>nova-compute</td>
+<td>kubelet</td>
+</tr>
+<tr>
+<td>실제로 만드는 것</td>
+<td>libvirt와 QEMU</td>
+<td>컨테이너 런타임</td>
+</tr>
+<tr>
+<td>만들어지는 것</td>
+<td>VM</td>
+<td>Pod</td>
+</tr>
+</tbody>
+</table></div>
+<p>그럼 가장 큰 차이는 무엇일까요? <strong>무엇을 빌려주는지</strong>가 다릅니다. OpenStack은 컴퓨터를 빌려주고, 쿠버네티스는 이미 있는 컴퓨터 위에서 앱을 돌립니다. 그래서 둘은 경쟁하는 사이라기보다는 위아래로 함께 쓸 수 있는 사이인데요. 이 이야기는 마지막 글에서 자세히 해보도록 하겠습니다.</p>
+<h2>쿠버네티스가 해주지 않는 것</h2>
+<p>이름이 많이 알려져 있어서 모든 것을 해줄 것 같지만 그렇지는 않습니다. 공식 문서에서도 아래의 일은 하지 않는다고 적어 두고 있습니다.⁠<sup><a href="https://kubernetes.io/docs/concepts/overview/">[1]</a></sup></p>
+<ul>
+<li>소스 코드를 받아서 앱을 만들어 주지 않습니다. 이미지는 미리 만들어 둬야 합니다.</li>
+<li>데이터베이스나 메시지 큐 같은 프로그램을 기본으로 넣어 주지 않습니다. (물론 쿠버네티스 위에 올려서 쓸 수는 있습니다.)</li>
+<li>로그나 모니터링을 어떤 도구로 할지 정해 주지 않습니다.</li>
+</ul>
+<p>그리고 배워야 할 것도, 관리해야 할 것도 늘어나게 됩니다. <u>서버 한 대에 컨테이너 몇 개라면 쿠버네티스가 꼭 필요한 것은 아닙니다.</u> 위에서 본 네 가지 걱정이 실제로 생겼을 때 도입을 고민해보시면 좋을 것 같습니다.</p>
+<p>쓰다가 내려놓은 곳도 있습니다. Basecamp를 만드는 37signals는 2023년에 클라우드에서 자기 서버로 돌아오면서 쿠버네티스도 함께 내려놓기 시작했는데요. 자기 앱에 이 기능이 정말 모두 필요한지를 다시 따져 보고, 컨테이너는 그대로 쓰되 서버에 바로 배포하는 단순한 도구를 만들었다고 합니다.⁠<sup><a href="https://dev.37signals.com/bringing-our-apps-back-home/">[19]</a></sup> 컨테이너를 쓴다고 해서 꼭 쿠버네티스까지 써야 하는 것은 아닌 거죠!</p>
+<h2>마무리</h2>
+<p>이렇게 쿠버네티스가 무엇을 대신해 주는지, 그리고 무엇으로 이루어져 있는지에 대해서 알아봤습니다. 간단하게 말하면 <strong>원하는 상태를 적어 두면 여러 담당이 게시판을 보면서 그 상태로 계속 맞춰 주는 시스템</strong>이라고 할 수 있습니다.</p>
+<blockquote class="q-big"><p><strong>그럼 YAML 파일을 넣었을 때 이 담당들은 어떤 순서로 움직이는 걸까요?</strong></p></blockquote>
+<p>다음 글 Pod가 만들어지기까지에서 명령어 한 줄을 넣고 직접 따라가 보도록 하겠습니다.</p>
+<h2>참고한 자료</h2>
+<p>번호가 붙은 문장은 2026년 12월 29일에 아래 자료에서 확인했습니다. 비유와 예시, 말풍선의 용어 풀이는 이해를 돕기 위해 붙인 설명입니다.</p>
+<ol>
+<li><a href="https://kubernetes.io/docs/concepts/overview/">Kubernetes 문서, Overview</a></li>
+<li><a href="https://kubernetes.io/blog/2015/04/borg-predecessor-to-kubernetes/">Kubernetes Blog, Borg: The Predecessor to Kubernetes (2015)</a> · 공식 글</li>
+<li><a href="https://cloud.google.com/blog/products/containers-kubernetes/from-google-to-the-world-the-kubernetes-origin-story">Google Cloud Blog, From Google to the world: The Kubernetes origin story (2016)</a> · 공식 글</li>
+<li><a href="https://kubernetes.io/docs/concepts/architecture/controller/">Kubernetes 문서, Controllers</a></li>
+<li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Kubernetes 문서, Deployments</a></li>
+<li><a href="https://kubernetes.io/docs/concepts/workloads/pods/">Kubernetes 문서, Pods</a></li>
+<li><a href="https://kubernetes.io/docs/concepts/overview/components/">Kubernetes 문서, Kubernetes Components</a></li>
+<li><a href="https://kubernetes.io/docs/concepts/architecture/nodes/">Kubernetes 문서, Nodes</a></li>
+<li><a href="https://kubernetes.io/docs/concepts/architecture/control-plane-node-communication/">Kubernetes 문서, Communication between Nodes and the Control Plane</a></li>
+<li><a href="https://kubernetes.io/docs/reference/using-api/api-concepts/">Kubernetes 문서, Kubernetes API Concepts (watch)</a></li>
+<li><a href="https://tech.kakaopay.com/post/jack-k8s-internals-part-1/">카카오페이, 쓰기만 했던 개발자가 궁금해서 찾아본 쿠버네티스 내부 1편 (2024)</a> · 기술 블로그</li>
+<li><a href="https://kubernetes.io/docs/concepts/architecture/">Kubernetes 문서, Cluster Architecture</a></li>
+<li><a href="https://kubernetes.io/docs/reference/command-line-tools-reference/kube-controller-manager/">Kubernetes 문서, kube-controller-manager</a></li>
+<li><a href="https://kubernetes.io/docs/tasks/debug/debug-cluster/">Kubernetes 문서, Troubleshooting Clusters</a></li>
+<li><a href="https://jvns.ca/blog/2017/10/05/reasons-kubernetes-is-cool/">Julia Evans, Reasons Kubernetes is cool (2017)</a> · 기술 블로그</li>
+<li><a href="https://status.openai.com/incidents/ctrsv3lwd797">OpenAI, API, ChatGPT &#x26; Sora Facing Issues 장애 보고서 (2024)</a> · 기술 블로그</li>
+<li><a href="https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/">Kubernetes 문서, Operating etcd clusters for Kubernetes</a></li>
+<li><a href="https://tech.kakao.com/2021/12/20/kubernetes-etcd">카카오, Kubernetes 운영을 위한 etcd 기본 동작 원리의 이해 (2021)</a> · 기술 블로그</li>
+<li><a href="https://dev.37signals.com/bringing-our-apps-back-home/">37signals, De-cloud and de-k8s: bringing our apps back home (2023)</a> · 기술 블로그</li>
+</ol><aside class="says" aria-label="용어 풀이"><p class="say" id="say-kubernetes-1"><b>오케스트레이션</b>여러 연주자를 지휘자가 맞추듯이, 여러 서버에 있는 많은 컨테이너를 한곳에서 맞춰 돌리는 일을 말합니다.</p><p class="say" id="say-kubernetes-2"><b>오픈소스</b>소스 코드를 공개해서 누구나 보고 쓰고 고칠 수 있게 한 소프트웨어입니다.</p><p class="say" id="say-kubernetes-3"><b>YAML</b>설정을 적을 때 많이 쓰는 글 형식입니다. 들여쓰기로 무엇이 무엇에 속하는지를 나타냅니다. 야믈이라고 읽습니다.</p><p class="say" id="say-kubernetes-4"><b>nginx</b>웹 페이지를 보내 주는 프로그램입니다. 엔진엑스라고 읽고, 예시에 자주 나옵니다.</p><p class="say" id="say-kubernetes-5"><b>라벨</b>물건에 붙이는 이름표입니다. 쿠버네티스는 이름표가 같은 것끼리 모아서 다룹니다.</p><p class="say" id="say-kubernetes-6"><b>키-값 저장소</b>이름표(키)를 대면 거기에 적힌 내용(값)을 돌려주는 단순한 데이터베이스입니다.</p></aside></article><nav class="in more" aria-label="이어서 읽을 글"><h2>이어서 읽기</h2><div class="grid two"><a class="card" href="/dev-blog/container-network/"><span class="pic study"><img class="still" src="/dev-blog/img/m-container-network.webp" width="1440" height="900" alt=""></span><span class="txt"><small>공부 · 클라우드 기초 16편 · <time datetime="2026-12-29">2026.12.29</time></small><strong>컨테이너의 네트워크</strong><span>네트워크 네임스페이스와 veth, docker0 브리지, 그리고 포트 공개가 동작하는 방식에 대해 정리한 글입니다.</span></span></a></div></nav></main>
+<footer><div class="in"><p>황창구리의 기록</p><a href="https://github.com/Hchanghyeon">GitHub</a></div></footer>
+<script>const POSTS = [["/dev-blog/kubernetes/","쿠버네티스는 무엇을 대신해 줄까","쿠버네티스는 무엇을 대신해 줄까 서버 여러 대에서 컨테이너를 대신 관리해 주는 쿠버네티스가 어떤 방식으로 움직이고 무엇으로 이루어져 있는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 17편 클라우드 컨테이너 쿠버네티스 컨테이너가 많아지면 무슨 일이 생길까? 시키는 대신 원하는 상태를 적어 둔다 그럼 어떻게 적을까? 쿠버네티스는 무엇으로 이루어져 있을까? 컨트롤 플레인: 지시하는 쪽 노드: 실제로 돌리는 쪽 서버가 한 대 고장 나면 어떻게 될까? 게시판이 멈추면 서비스도 멈출까? openstack과는 무엇이 다를까? 쿠버네티스가 해주지 않는 것 마무리 참고한 자료","/dev-blog/img/m-kubernetes.webp"],["/dev-blog/container-network/","컨테이너의 네트워크","컨테이너의 네트워크 네트워크 네임스페이스와 veth, docker0 브리지, 그리고 포트 공개가 동작하는 방식에 대해 정리한 글입니다. 공부 · 클라우드 기초 16편 클라우드 컨테이너 리눅스 막 만들어진 컨테이너는 혼자다 양쪽 끝이 있는 랜선, veth 여러 개를 모으는 docker0 vm과 비교해보기 밖으로 나가기: 주소 바꿔 쓰기 안으로 들어오기: 포트 공개 이름으로 부르기: 사용자 정의 네트워크 서버가 두 대라면? 마무리 참고한 자료","/dev-blog/img/m-container-network.webp"],["/dev-blog/container-runtime/","docker run을 하면 일어나는 일","docker run을 하면 일어나는 일 명령어 한 줄이 dockerd, containerd, shim, runc를 거쳐 프로세스가 되는 과정에 대해 정리한 글입니다. 공부 · 클라우드 기초 15편 클라우드 컨테이너 리눅스 도커는 프로그램 하나가 아니다 1단계: 창구에서 기획사로 2단계: 무대 준비하기 3단계: runc가 무대를 세운다 4단계: runc는 퇴근한다 관리자가 꺼지면 컨테이너도 꺼질까? 설치팀만 바꿀 수도 있다 창구와 기획사를 빼는 경우도 있다 마무리 참고한 자료","/dev-blog/img/m-container-runtime.webp"],["/dev-blog/container-image/","컨테이너 이미지는 왜 가벼울까","컨테이너 이미지는 왜 가벼울까 이미지의 레이어와 overlayfs, 그리고 manifest와 digest에 대해 정리한 글입니다. 공부 · 클라우드 기초 14편 클라우드 컨테이너 리눅스 이미지는 무엇일까? 투명 필름을 겹쳐 보기 고친 내용은 맨 위에 쌓인다 여러 장을 한 장으로 보여 주는 overlayfs vm 디스크와는 무엇이 다를까? 순서만 바꿔도 빌드가 빨라진다 그래도 이미지는 작은 편이 좋다 레이어가 진짜인지는 어떻게 알까? 마무리 참고한 자료","/dev-blog/img/m-container-image.webp"],["/dev-blog/container/","컨테이너와 VM은 무엇이 다를까","컨테이너와 vm은 무엇이 다를까 컨테이너가 가상 컴퓨터가 아니라 프로세스인 이유와, 네임스페이스와 cgroup이 하는 일에 대해 정리한 글입니다. 공부 · 클라우드 기초 13편 클라우드 컨테이너 리눅스 vm에서 아까운 것 찾아보기 아파트와 공유 오피스 보이는 것을 나누기: 네임스페이스 쓰는 양을 정하기: cgroup 그럼 vm보다 무조건 좋은 걸까? 마무리 참고한 자료","/dev-blog/img/m-container.webp"],["/dev-blog/live-migration/","켜진 채로 옮기는 라이브 마이그레이션","켜진 채로 옮기는 라이브 마이그레이션 실행 중인 vm을 끄지 않고 다른 서버로 옮기는 원리에 대해 정리한 글입니다. 공부 · 클라우드 기초 12편 클라우드 가상화 openstack 언제 옮겨야 할까? 무엇을 옮겨야 할까? 멈추지 않고 여러 번 복사하기 끝나지 않는 이사 post-copy: 사람 먼저, 짐은 나중에 디스크는 어떻게 할까? 옮겼는데 왜 접속이 안 끊길까? 옮기는 동안 누가 엿보면 어떻게 될까? 마무리 참고한 자료","/dev-blog/img/m-live-migration.webp"],["/dev-blog/nova-scheduling/","VM을 어느 서버에 놓을까","vm을 어느 서버에 놓을까 서버 한 대에 vm을 몇 대까지 올릴지, 여러 서버 중 어디에 놓을지 정하는 방법에 대해 정리한 글입니다. 공부 · 클라우드 기초 11편 클라우드 openstack cpu는 가진 것보다 더 많이 팔 수 있습니다 메모리는 사정이 다릅니다 placement는 자리를 이렇게 계산합니다 점수: 펼쳐 놓기와 모아 놓기 이 둘은 떨어뜨려 주세요 서버 안에도 좋은 자리가 있습니다 cpu를 혼자 쓰게 해주기 마무리 참고한 자료","/dev-blog/img/m-nova-scheduling.webp"],["/dev-blog/cinder-ceph/","Cinder와 Ceph","cinder와 ceph vm과 따로 살아남는 디스크인 볼륨과, 그 데이터를 여러 서버에 나눠 담는 ceph에 대해 정리한 글입니다. 공부 · 클라우드 기초 10편 클라우드 저장소 openstack 호텔 방의 서랍과 내 캐리어 cinder: 볼륨을 맡은 창구 ceph: 여러 서버의 디스크를 하나처럼 조각은 어디에 있을까? 묻지 않고 계산하기 쓸 때는 어떻게 세 벌이 될까? 서버 한 대가 고장 나면? 실제로는 얼마나 크게 쓸까? openstack과 ceph를 함께 쓰면 마무리 참고한 자료","/dev-blog/img/m-cinder-ceph.webp"],["/dev-blog/vm-disk/","VM의 디스크는 어디에 저장될까","vm의 디스크는 어디에 저장될까 vm의 디스크가 되는 파일과 raw, qcow2 형식에 대해 정리한 글입니다. 공부 · 클라우드 기초 9편 클라우드 가상화 저장소 vm의 디스크는 서버에 있는 파일 raw: 있는 그대로 저장하기 qcow2: 쓴 만큼만 저장하기 번호표는 왜 두 장일까? backing file: 원본 위에 얹기 스냅샷: 되돌아갈 지점 남기기 그럼 raw와 qcow2 중 무엇을 써야 할까? 실제로는 어떻게 쓸까? 마무리 참고한 자료","/dev-blog/img/m-vm-disk.webp"],["/dev-blog/floating-ip/","VM을 바깥과 연결하기","vm을 바깥과 연결하기 snat, floating ip, 보안 그룹의 상태 추적으로 vm이 인터넷과 통신하는 과정에 대해 정리한 글입니다. 공부 · 클라우드 기초 8편 클라우드 네트워크 openstack 왜 그대로는 인터넷에 못 나갈까? 나가는 길, snat: 대표번호로 바꾸기 들어오는 길은 왜 막혀 있을까? 들어오는 길, floating ip: 직통번호 받기 이름이 왜 floating일까? 문지기는 답장을 어떻게 알아볼까? 기록장이 가득 차면 어떻게 될까? 전체 길을 한 번에 보기 마무리 참고한 자료","/dev-blog/img/m-floating-ip.webp"],["/dev-blog/vxlan/","서버를 넘는 가상 네트워크, VLAN과 VXLAN","서버를 넘는 가상 네트워크, vlan과 vxlan 서로 다른 서버에 있는 vm이 어떻게 같은 네트워크에 있을 수 있는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 7편 클라우드 네트워크 openstack 무엇이 문제일까? 첫 번째 방법, vlan: 스티커 붙이기 두 번째 방법, vxlan: 상자에 넣어 보내기 vm 1에서 vm 2까지 따라가 보기 주소록은 어떻게 만들어질까? 상자에도 자리가 필요하다: mtu vlan과 vxlan, 무엇을 써야 할까? 실제로는 어떻게 고를까? line의 이야기 마무리 참고한 자료","/dev-blog/img/m-vxlan.webp"],["/dev-blog/neutron/","Neutron과 가상 네트워크","neutron과 가상 네트워크 네트워크, 서브넷, 포트, 라우터가 무엇이고 vm이 ip를 어떻게 받는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 6편 클라우드 네트워크 openstack 스위치만으로는 왜 부족할까? 네트워크, 서브넷, 포트, 라우터 서브넷의 /24는 무슨 뜻일까? 직접 만들어 보기 vm은 자기 ip를 어떻게 알게 될까? 두 팀이 같은 ip를 써도 괜찮을까? 라우터는 어떻게 만들어질까? 이 일은 누가 하고 있을까? 실제 클라우드에서는 어떻게 쓸까? 마무리 참고한 자료","/dev-blog/img/m-neutron.webp"],["/dev-blog/vm-network/","VM의 랜선은 어디에 꽂혀 있을까","vm의 랜선은 어디에 꽂혀 있을까 tap과 리눅스 브리지, open vswitch로 이어지는 서버 안의 가상 네트워크에 대해 정리한 글입니다. 공부 · 클라우드 기초 5편 클라우드 네트워크 openstack 진짜 컴퓨터라면 어떻게 연결할까? 랜선을 대신하는 tap 스위치를 대신하는 리눅스 브리지 바깥으로는 어떻게 나갈까? 서버가 많아지면? open vswitch openstack에서는 어떻게 연결될까? 직접 확인해보고 싶다면 마무리 참고한 자료","/dev-blog/img/m-vm-network.webp"],["/dev-blog/openstack-vm/","OpenStack에서 VM이 만들어지기까지","openstack에서 vm이 만들어지기까지 명령어 한 줄이 여섯 단계를 거쳐서 vm이 되는 과정을 따라가 보는 글입니다. 공부 · 클라우드 기초 4편 클라우드 openstack 우선 주문서부터 써보기 전체 흐름 먼저 보기 1단계 인증: 토큰 받기 2단계 접수: 바로 응답하기 3단계 서버 선택: 후보 줄이기 4단계 디스크: 원본 함께 쓰기 5단계 네트워크: 포트에 연결하기 6단계 부팅: vm 켜기 실제로는 명령어를 직접 칠까? 만들다가 막혔다면 어디를 봐야 할까? 마무리 참고한 자료","/dev-blog/img/m-openstack-vm.webp"],["/dev-blog/openstack/","클라우드와 OpenStack","클라우드와 openstack 서버 여러 대를 묶어서 vm을 나눠 주는 클라우드의 의미와 openstack을 이루는 서비스에 대해 정리한 글입니다. 공부 · 클라우드 기초 3편 클라우드 openstack 서버가 여러 대면 무슨 일이 생길까? 클라우드란? 어디까지 내가 관리해야 할까? 이미 aws가 있는데 왜 직접 만들까? openstack은 어떤 서비스로 이루어져 있을까? 서비스 안쪽은 어떻게 생겼을까? 서비스는 어느 서버에서 돌까? kvm과는 어떻게 연결될까? 마무리 참고한 자료","/dev-blog/img/m-openstack.webp"],["/dev-blog/kvm-qemu/","KVM과 QEMU","kvm과 qemu kvm과 qemu가 일을 어떻게 나눠서 vm 한 대를 돌리는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 2편 클라우드 가상화 컴퓨터 한 대에는 무엇이 필요할까? kvm 없이 qemu만 쓰면 어떻게 될까? vm은 어떻게 동작할까? 실제로는 어떤 함수를 호출할까? 리눅스가 보기에 vm은 프로세스 하나 메모리 주소는 왜 두 번 찾아야 할까? 장치는 어떻게 빠르게 만들까? virtio 빠르게 만들었는데도 느리다면? 직접 확인해보기 마무리 참고한 자료","/dev-blog/img/m-kvm-qemu.webp"],["/dev-blog/hypervisor/","가상화와 하이퍼바이저","가상화와 하이퍼바이저 서버 한 대를 여러 대처럼 나눠 쓰는 방법과 그 일을 하는 하이퍼바이저의 원리에 대해 정리한 글입니다. 공부 · 클라우드 기초 1편 클라우드 가상화 왜 서버를 나눠 쓸까? 아파트로 생각해보기 좋은 하이퍼바이저의 조건 위험한 순간에만 끼어드는 방법: 트랩 그런데 x86에서는 왜 안 됐을까? 해결 방법 1. 실행하기 전에 고쳐 두기 2. 게스트 os가 직접 부탁하게 하기 3. cpu를 고치기 그래서 얼마나 빨라졌을까? 실제 클라우드는 어떻게 바뀌어 왔을까? type 1과 type 2 마무리 참고한 자료","/dev-blog/img/m-hypervisor.webp"],["/dev-blog/15/","중심 좌표로부터 특정 거리에 속하는 데이터 불러오기","중심 좌표로부터 특정 거리에 속하는 데이터 불러오기 특정 중심 좌표로부터 특정 거리에 속하는 게스트 모집 글 불러오기 개발 pickple 성능개선 mysql 공간 자료형 공간 인덱스 하버사인 백엔드 batchsize 1. 기능 1.1 두 좌표 사이의 거리 구하기 - 피타고라스 공식 1.2 두 좌표 사이의 거리 구하기 - 하버사인 공식 2. 성능 테스트 및 개선 2.1 mysql point 자료형 사용하기 2.2 fetch join을 통한 lazy loading n+1 문제 방지 2.3 batch size 조절을 통한 n+1 문제 방지 2.4 성능 개선 후기 기타","/dev-blog/img/m-15.webp"],["/dev-blog/20s-review/","개발자가 되기 전 나의 10년 회고록","개발자가 되기 전 나의 10년 회고록 19살 때부터 29살까지 개발자가 되기 이전 나의 10년 회고록 회고 회고 성장일기 고등학생 시절 기능 경기 대회 취업 준비 대기업 합격 고졸 황그래 사원 회사 생활 시작 군 휴직, 그리고 복직 개발자가 되고 싶다 퇴사 새로운 시작, 대학으로 다양한 경험 컴퓨터공학부 근로 장학생 과 1등을 하다 전공 튜터링 전공 동아리 회장 한국전자전 졸업 작품 전시 컴퓨터공학부 조교 졸업 취업 준비 프로그래머스 백엔드 데브코스 지원 과정 교육 기간 피어 리뷰 pre팀(6명) new팀(4명) 배운 점 현재의 나 마지막으로","/dev-blog/img/m-20s-review.webp"],["/dev-blog/5/","공연 예매시 발생하는 좌석 동시성 문제 해결하기","공연 예매시 발생하는 좌석 동시성 문제 해결하기 프로그래머스 백엔드 데브코스 프로젝트를 진행하며 겪은 동시성 문제를 해결하는 내용에 대한 글입니다. 개발 트러블 슈팅 1. 문제 2. 왜 이런일이 발생되는 걸까? 3. 해결 방법 3.1 낙관적 락 3.2 비관적 락 3.3 redis를 활용한 분산 락(pub - sub) 4. ngrinder를 활용한 락 종류 별 성능 테스트 4.1 낙관적 락 4.2 비관적 락 4.3 redis를 활용한 분산 락 4.4 락 종류 별 비교 4.5 결론 5. 트러블 슈팅 5.1 트랜잭션 안에 좌석 수를 감소시키는 로직에만 낙관적 락 적용해보기","/dev-blog/img/m-5.webp"],["/dev-blog/4/","서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법","서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법 기본적인 네트워크와 클라이언트에서 서버로 접속이 되지 않을 때 해볼 수 있는 트러블 슈팅 방법을 적은 글입니다. 개발 트러블 슈팅 트러블 슈팅을 위한 배경 지식 기본적인 네트워크 환경 ip가 포함된 네트워크 환경 3way handshake tcpdump 예제 클라이언트에서 정상적으로 서버에 접속되는 경우 클라이언트에서 정상적으로 서버에 접속되지 않는 경우 마지막으로 번외","/dev-blog/img/m-4.webp"]];</script><script src="/dev-blog/app.js"></script><script>mark('post-kubernetes')</script></body></html>
