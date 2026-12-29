@@ -161,7 +161,7 @@
 <h2>마무리</h2>
 <p>이렇게 VM 위에 쿠버네티스를 올리고 둘을 이어보는 것까지 알아봤습니다. 이것으로 스무 편의 이야기가 모두 끝났는데요. 처음부터 간단하게 정리해보면 아래와 같습니다.</p>
 <ol>
-<li><strong>큰 그림</strong>: <a href="/dev-blog/hypervisor/">하이퍼바이저</a>로 서버 한 대를 나누고, <a href="/dev-blog/kvm-qemu/">KVM과 QEMU</a>가 VM을 돌리고, 서버가 여러 대면 <a href="/dev-blog/openstack/">OpenStack</a>이 나눠 줍니다. 요청 하나는 <a href="/dev-blog/openstack-vm/">여섯 단계를 거쳐 VM</a>이 됩니다.</li>
+<li><strong>클라우드 기초</strong>: <a href="/dev-blog/hypervisor/">하이퍼바이저</a>로 서버 한 대를 나누고, <a href="/dev-blog/kvm-qemu/">KVM과 QEMU</a>가 VM을 돌리고, 서버가 여러 대면 <a href="/dev-blog/openstack/">OpenStack</a>이 나눠 줍니다. 요청 하나는 <a href="/dev-blog/openstack-vm/">여섯 단계를 거쳐 VM</a>이 됩니다.</li>
 <li><strong>VM의 네트워크</strong>: VM은 <a href="/dev-blog/vm-network/">가상 스위치</a>에 꽂히고, <a href="/dev-blog/neutron/">Neutron</a>이 네트워크를 나누고, <a href="/dev-blog/vxlan/">VXLAN</a>이 서버 사이를 이어 줍니다. 바깥과는 <a href="/dev-blog/floating-ip/">Floating IP</a>로 통신합니다.</li>
 <li><strong>VM의 저장소와 운영</strong>: 디스크는 <a href="/dev-blog/vm-disk/">파일</a>로 둘 수도 있고 <a href="/dev-blog/cinder-ceph/">Cinder와 Ceph</a>로 따로 떼어 둘 수도 있습니다. VM은 <a href="/dev-blog/nova-scheduling/">필터와 점수로 자리</a>를 정하고, <a href="/dev-blog/live-migration/">켜 둔 채로 옮길</a> 수도 있습니다.</li>
 <li><strong>컨테이너</strong>: <a href="/dev-blog/container/">커널을 함께 쓰는 프로세스</a>이고, <a href="/dev-blog/container-image/">층을 겹친 이미지</a>에서 시작해 <a href="/dev-blog/container-runtime/">containerd와 runc</a>가 실행하고, <a href="/dev-blog/container-network/">veth와 브리지</a>로 통신합니다.</li>
