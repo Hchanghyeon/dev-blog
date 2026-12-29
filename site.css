@@ -162,11 +162,13 @@ footer .in{display:flex;justify-content:space-between;align-items:center;gap:16p
 footer a{padding-block:10px;font-weight:600;text-underline-offset:4px}
 
 @media(max-width:980px){.grid,.fresh,.four{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.cv section+section{margin-top:64px}.cv ul{margin:20px 0 0;padding:0;list-style:none}.cv li{display:grid;grid-template-columns:260px minmax(0,1fr);gap:4px 40px}.cv li+li{margin-top:28px}
+.cv section+section{margin-top:64px}.cv ul{margin:20px 0 0;padding:0;list-style:none}.cv li{display:grid;grid-template-columns:300px minmax(0,1fr);gap:4px 40px}.cv li+li{margin-top:28px}
 .cv h3{margin:0;font-size:18px;line-height:1.5;letter-spacing:-.02em}.cv small{display:block;margin-top:2px;font-size:15px;color:var(--dim);font-variant-numeric:tabular-nums}.cv p{margin:0;line-height:1.7}.cv p+p{margin-top:2px;color:var(--dim)}
+.cv .job{margin-top:44px}.cv .who{display:flex;gap:14px}.cv .who img{flex:none;width:44px;height:44px;border-radius:10px;box-shadow:0 0 0 1px light-dark(rgb(0 0 0 / .1),transparent)}.cv .who p{font-size:15px}.cv .who+div{padding-top:1px}.cv h4 small{display:inline-block;margin:0 0 0 8px;font-weight:400;letter-spacing:0}.cv h4{margin:0;font-size:18px;line-height:1.5;letter-spacing:-.02em}.cv .job>p{margin-top:8px}.cv .job>.by{margin-top:16px;font-size:15px;color:var(--dim)}
+.cv dl{margin:16px 0 0}.cv dl>div{display:grid;grid-template-columns:148px minmax(0,1fr);gap:2px 24px}.cv dl>div+div{margin-top:12px}.cv dt{font-weight:600;line-height:1.7}.cv dd{margin:0;line-height:1.7}.cv li:has(.job)+li{margin-top:60px}
 .cv li:not(:has(p)){grid-template-columns:minmax(0,1fr)}.cv li:not(:has(p))>div{display:flex;flex-wrap:wrap;gap:0 14px;align-items:baseline}.cv li:not(:has(p))+li{margin-top:12px}
 @media(max-width:760px){
-  .cv li{grid-template-columns:minmax(0,1fr)}.cv section+section{margin-top:52px}
+  .cv li,.cv dl>div{grid-template-columns:minmax(0,1fr)}.cv section+section{margin-top:52px}.cv .job{margin-top:36px}.cv li:has(.who){gap:12px}.cv li:has(.who)+li{margin-top:44px}
   .view>.in,main>.in{padding-top:52px}h2{font-size:23px}.in,.top.post .in{padding-inline:20px}.bar{height:60px;padding-inline:20px}
   .hero .in{grid-template-columns:minmax(0,1fr) min(42%,170px);gap:12px;padding-top:64px}.hero .in>div:first-child{padding-block:12px 28px}.hero h1{font-size:34px}.hero h1 b{display:table}.hero p{margin-top:8px;font-size:15px;line-height:1.6}
   .big{display:block}.big .txt{margin-top:14px}.big strong{font-size:23px}.big .txt span{font-size:15px;margin-top:6px}
