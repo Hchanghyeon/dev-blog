@@ -149,8 +149,8 @@ const start = () => {
 if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.error('창구리 셰이더', gl.getAttachedShaders(pr).map(s => gl.getShaderInfoLog(s)).join('\n')); return; } gl.useProgram(pr);
 const at = n => gl.getUniformLocation(pr, n), uR = at('R'), uL = at('look'), uI = at('lid'), uA = at('aa'), uT = at('roll'), uD = at('led'), uN = at('night');
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
-let scale = Math.min(devicePixelRatio || 1, 1.5), goal = [-.42, .04], now = [-.42, .04], eye = [-.42, .04], lid = 1, blink = 0, seen = true, raf = 0, still = 0, last = 0, slow = 0, idle = 0, busy = 0, tilt = 0, lean = 0, led = 5, moving = false, dead = false, night = matchMedia('(prefers-color-scheme:dark)').matches ? 1 : 0, open = 0;
-{ const t = document.documentElement.dataset.theme; if (t) night = t === 'dark' ? 1 : 0; }
+let scale = Math.min(devicePixelRatio || 1, 1.5), goal = [-.42, .04], now = [-.42, .04], eye = [-.42, .04], lid = 1, blink = 0, seen = true, raf = 0, still = 0, last = 0, slow = 0, idle = 0, busy = 0, tilt = 0, lean = 0, led = 5, moving = false, dead = false, quick = 0, night = matchMedia('(prefers-color-scheme:dark)').matches ? 1 : 0, open = 0;
+{ const t = document.documentElement.dataset.theme; if (t) night = t === 'dark' ? 1 : 0; } let base = night;
 const draw = aa => {
   // 멈춘 장면은 화질을 낮춘 기기에서도 또렷하게 그린다
   const k = aa > 1 ? Math.max(scale, 1) : scale, w = Math.max(2, Math.round(cv.clientWidth * k)), h = Math.max(2, Math.round(cv.clientHeight * k));
@@ -161,26 +161,29 @@ const draw = aa => {
 const tick = t => {
   raf = 0; if (!seen || document.hidden || dead) return;
   const dt = Math.min(.05, (t - last) / 1000 || .016); if (last && t - last < 400 || last && moving) { slow = slow * .9 + (t - last) * .1; if (t - last > 250) busy += 4; if (slow > 30 && ++busy > 12 && scale > .6) { scale *= slow > 90 ? .6 : .85; busy = slow > 90 ? 9 : 0; slow = 16; } } last = t;
-  if (scale <= .6 && slow > 90) { dead = true; cv.classList.remove('on'); return; } // 그래도 느리면 정지 그림으로 돌아간다
-  for (let i = 0; i < 2; i++) { eye[i] += (goal[i] - eye[i]) * (1 - Math.exp(-dt * 14)); now[i] += (goal[i] * .9 - now[i]) * (1 - Math.exp(-dt * 4.5)); }
+  if (scale <= .6 && slow > 90 && !window.faceForce) { dead = true; cv.classList.remove('on'); return; } // 그래도 느리면 정지 그림으로 돌아간다
+  for (let i = 0; i < 2; i++) { eye[i] += (goal[i] - eye[i]) * (1 - Math.exp(-dt * (quick ? 26 : 14))); now[i] += (goal[i] * .9 - now[i]) * (1 - Math.exp(-dt * (quick ? 11 : 4.5))); }
+  if (quick) { const k = Math.min(1, (t - quick) / 220); night = Math.max(base, k * k * (3 - 2 * k)); }
   tilt += (lean - tilt) * (1 - Math.exp(-dt * 6));
   if (open) { // 불이 꺼지고 나서 눈을 뜬다
-    const k = (t - open) / 520; lid = k <= 0 ? .001 : k >= 1 ? (open = 0, 1) : 1 - (1 - k) ** 3; }
+    const k = (t - open) / (quick ? 170 : 520); lid = k <= 0 ? .001 : k >= 1 ? (open = 0, 1) : 1 - (1 - k) ** 3; }
   else if (blink) { const k = (t - blink) / 190; lid = k >= 1 ? (blink = 0, 1) : Math.max(.06, Math.abs(1 - 2 * k)); }
   const move = Math.hypot(goal[0] * .9 - now[0], goal[1] * .9 - now[1]) + Math.hypot(goal[0] - eye[0], goal[1] - eye[1]) + Math.abs(lean - tilt);
-  if (move > .004 || blink || open) { still = 0; draw(1); moving = true; wake(); } else if (!still) { still = 1; draw(2); last = 0; moving = false; }
+  if (move > .004 || blink || open || quick) { still = 0; draw(1); moving = true; wake(); } else if (!still) { still = 1; draw(2); last = 0; moving = false; }
 };
 const wake = () => { if (!raf) raf = requestAnimationFrame(tick); };
-const aim = (x, y) => { const r = cv.getBoundingClientRect(), dx = x - r.left - r.width / 2, dy = y - r.top - r.height * .42; goal = [Math.atan(dx / 380) * .92, Math.atan(dy / 420) * .42]; idle = performance.now(); wake(); };
+const aim = (x, y) => { if (quick) return; const r = cv.getBoundingClientRect(), dx = x - r.left - r.width / 2, dy = y - r.top - r.height * .42; goal = [Math.atan(dx / 380) * .92, Math.atan(dy / 420) * .42]; idle = performance.now(); wake(); };
 addEventListener('pointermove', e => aim(e.clientX, e.clientY), { passive: true }); addEventListener('pointerdown', e => aim(e.clientX, e.clientY), { passive: true });
 cv.addEventListener('click', () => { lean = lean ? 0 : (goal[0] > 0 ? -.38 : .38); blink = performance.now(); wake(); });
 new IntersectionObserver(e => { seen = e[0].isIntersecting; if (seen) { still = 0; last = 0; wake(); } }).observe(cv);
 new ResizeObserver(() => { still = 0; wake(); }).observe(cv);
 document.addEventListener('visibilitychange', () => { still = 0; last = 0; wake(); });
-if (!calm) setInterval(() => { if (!seen || document.hidden) return; blink = performance.now(); led = Math.floor(Math.random() * 8); if (performance.now() - idle > 6000) { goal = [(Math.random() - .58) * 1.7, (Math.random() - .5) * .3]; lean = 0; } wake(); }, 4200);
+if (!calm) setInterval(() => { if (!seen || document.hidden) return; blink = performance.now(); led = Math.floor(Math.random() * 8); if (!quick && performance.now() - idle > 6000) { goal = [(Math.random() - .58) * 1.7, (Math.random() - .5) * .3]; lean = 0; } wake(); }, 4200);
 // 화면 모드가 바뀌면 app.js 가 알려 준다. 어두워질 때는 눈을 감고 있다가 뜬다
-addEventListener('mode', e => { night = e.detail ? 1 : 0; still = 0; if (night && !calm) { open = performance.now() + 420; lid = .001; blink = 0; } else { open = 0; lid = 1; if (!calm) blink = performance.now(); } if (seen && !dead) draw(1); wake(); });
-window.face = { aim, night: v => { night = v; }, draw: (x, y, aa, s, z = 0) => { tilt = lean = z; goal = [x, y]; now = [x * .9, y * .9]; eye = [x, y]; if (s) scale = s; draw(aa); return cv.toDataURL('image/png'); } };
+addEventListener('mode', e => { base = night = e.detail ? 1 : 0; still = 0; if (night && !calm) { open = performance.now() + 420; lid = .001; blink = 0; } else { open = 0; lid = 1; if (!calm) blink = performance.now(); } if (seen && !dead) draw(1); wake(); });
+// 글을 고르면(spell.js): 눈을 감았다가 그 글을 보며 뜬다. 두 눈이 다 보이게 고개는 조금만 돌린다
+const fire = (x, y) => { aim(x, y); goal = [Math.max(-.56, Math.min(.56, goal[0])), Math.max(-.2, Math.min(.34, goal[1]))]; lean = 0; blink = 0; quick = performance.now(); open = quick + 210; lid = .001; still = 0; wake(); };
+window.face = { aim, fire, rest: () => { if (!quick) return; quick = open = 0; lid = 1; night = base; still = 0; wake(); }, look: () => dead ? null : [now[0], now[1], tilt], night: v => { base = night = v; }, draw: (x, y, aa, s, z = 0) => { tilt = lean = z; goal = [x, y]; now = [x * .9, y * .9]; eye = [x, y]; if (s) scale = s; draw(aa); return cv.toDataURL('image/png'); } };
 draw(1); wake();
 };
 ready();
