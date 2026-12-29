@@ -121,11 +121,11 @@ const cast = (a, still) => { const b = a.getBoundingClientRect(), pad = innerWid
 // 새 화면으로 바뀐 뒤: 어둠에 뚫린 자리가 카드에서 화면 끝까지 번진다
 const open = () => { const r = run; if (!r) return; const [x, y, w, h] = r.box; dusk?.remove(); dusk = null; document.querySelector('#top').classList.remove('cast'); r.open = 0; r.was = 0; guard(3000);
   r.far = Math.max(...[[0, 0], [innerWidth, 0], [0, innerHeight], [innerWidth, innerHeight]].map(([X, Y]) => Math.hypot(Math.max(0, x - X, X - x - w), Math.max(0, y - Y, Y - y - h)))) + 150; paint(); root.dataset.spell = 'open'; };
-document.addEventListener('click', e => { const a = e.target.closest?.('a.card'); if (pass || !a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+document.addEventListener('click', e => { const a = e.target.closest?.('a.card,ol.rows a'); if (pass || !a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   if (run) { e.preventDefault(); if (run.open < 0 && !run.gone) go(); return; } // 한 번 더 누르면 기다리지 않는다
   if (!make()) return; e.preventDefault(); try { cast(a); } catch (x) { console.error('빛', x); end(); pass = true; a.click(); pass = false; } });
 addEventListener('pageshow', e => { if (e.persisted && run) end(); });
 window.spell = { on: to => !!run && run.open < 0 && (!to || run.a.getAttribute('href') === to), busy: () => !!run, open, end, ready: () => !!make() && !!wasm, pose: (a, t, o = -1) => { if (a) cast(a, true); if (o >= 0 && run.open < 0) open(); move(o >= 0 ? o - run.open : t - run.t); paint(); }, fake: f => { run.eye = f; } };
 if (typeof spelled !== 'undefined' && spelled) { if (make()) { run = { ...spelled, t: spelled.clock, open: -1, slow: 0, born: false }; document.body.append(cv); try { open(); requestAnimationFrame(loop); } catch (e) { console.error('빛', e); end(); } } else delete root.dataset.spell; }
-else if (document.querySelector('a.card')) (window.requestIdleCallback || setTimeout)(() => make()); // 누르기 전에 미리 준비한다
+else if (document.querySelector('a.card,ol.rows a')) (window.requestIdleCallback || setTimeout)(() => make()); // 누르기 전에 미리 준비한다
 })();
