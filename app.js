@@ -1,7 +1,19 @@
 // 메뉴 · 글 찾기 · 코드 복사. 없어도 글은 모두 읽힌다.
 const $ = s => document.querySelector(s), menu = $('#menu');
 const mark = id => { document.body.dataset.at = id; paint(id); };
-const paint = id => menu.querySelectorAll('[data-v]').forEach(a => a.dataset.v === id ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+const paint = id => document.querySelectorAll('[data-v]').forEach(a => a.dataset.v === id ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+// 화면 모드: 고르기 전에는 기기 설정을 따르고, 한 번 고르면 다음에 와도 그대로. 뒤로 가기로 돌아온 화면도 맞춘다
+{ const root = document.documentElement, os = matchMedia('(prefers-color-scheme:dark)'), dark = () => root.dataset.theme ? root.dataset.theme === 'dark' : os.matches;
+  const name = () => $('#mode').setAttribute('aria-label', dark() ? '밝은 화면으로 바꾸기' : '어두운 화면으로 바꾸기');
+  const tell = () => { name(); dispatchEvent(new CustomEvent('mode', { detail: dark() })); }; // 부엉이와 이정표가 듣는다
+  const flip = () => { root.dataset.theme = dark() ? 'light' : 'dark'; try { localStorage.setItem('mode', root.dataset.theme); } catch {} tell(); };
+  $('#mode').onclick = () => { // 누른 자리에서 원으로 번진다
+    if (!document.startViewTransition || matchMedia('(prefers-reduced-motion:reduce)').matches) return flip();
+    const b = $('#mode').getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2, far = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    root.dataset.turn = ''; const v = document.startViewTransition(flip);
+    v.ready.then(() => root.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${far}px at ${x}px ${y}px)`] }, { duration: 620, easing: 'cubic-bezier(.4,0,.2,1)', pseudoElement: '::view-transition-new(root)' })).catch(() => {});
+    v.finished.finally(() => { delete root.dataset.turn; }); };
+  addEventListener('pageshow', () => { try { const t = localStorage.getItem('mode'); if (t) root.dataset.theme = t; } catch {} name(); }); os.addEventListener('change', tell); name(); }
 $('#open').onclick = () => { menu.showModal(); $('#close').focus(); };
 $('#close').onclick = () => menu.close();
 menu.onclick = e => { if (e.target === menu || e.target.closest('a')) menu.close(); };

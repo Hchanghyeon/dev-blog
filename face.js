@@ -1,15 +1,34 @@
 // 창구리: 서버 부품으로 깎은 부엉이. 깃털은 방열판, 눈은 렌즈, 부리는 구리. 모양도 재질도 셰이더 안의 수식이라 모델 파일이 없다. 커서를 따라 고개를 돌린다.
 (() => {
-const FS = `#version 300 es
-precision highp float;
-uniform vec2 R; uniform vec4 look; uniform float lid, aa, roll, led; out vec4 o;
-mat3 H; float gm;
-float hash(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+// 금속의 결과 조명. 이정표(sign.js)도 같은 것을 쓴다
+const metal = window.metal = `float hash(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
 float noise(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);
   return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),
              mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}
 float fbm(vec3 p){return .5*noise(p)+.27*noise(p*2.1+3.)+.15*noise(p*4.3+7.)+.08*noise(p*8.7+1.);}
-float smax(float a,float b,float k){float h=max(k-abs(a-b),0.)/k;return max(a,b)+h*h*k*.25;}
+float soft(vec3 d,vec3 c,vec3 u,vec3 v,vec2 s,float r){ // 네모난 조명판. 거칠수록 가장자리가 번진다
+  vec3 n=normalize(cross(u,v)); float k=dot(c,n)/dot(d,n); if(k<0.)return 0.; vec3 h=d*k-c; vec2 q=abs(vec2(dot(h,u),dot(h,v)))-s; float w=.05+r*2.6;
+  return smoothstep(w,-w,q.x)*smoothstep(w,-w,q.y);}
+vec3 env(vec3 d,float r){
+  float day=1.-night; vec3 c=vec3(0);
+  if(night>0.){ // 밤: 조명을 끄고 달빛만 뒤에서 어깨와 귀깃을 스친다
+    c+=night*mix(vec3(.004,.005,.007),vec3(.030,.036,.050),smoothstep(-.4-r,.9+r,d.y));
+    c+=night*vec3(.62,.76,1.)*1.5*soft(d,vec3(3.4,3.6,-2.2),normalize(vec3(.54,0,.84)),vec3(0,1,0),vec2(1.3,2.4),r);
+    c+=night*vec3(.55,.68,1.)*.55*soft(d,vec3(-4.4,1.6,-1.6),normalize(vec3(-.34,0,.94)),vec3(0,1,0),vec2(.7,2.6),r);
+    if(day<=0.)return c; }
+  vec3 l=mix(vec3(.045,.042,.04),vec3(.17,.18,.20),smoothstep(-.55-r,.75+r,d.y));
+  l+=vec3(.20,.19,.18)*smoothstep(-.35+r*.3,-1.,d.y);
+  l+=vec3(1.,.97,.93)*4.6*soft(d,vec3(-4.2,2.6,2.6),normalize(vec3(.55,0,.84)),vec3(0,1,0),vec2(1.7,2.5),r);
+  l+=vec3(.90,.95,1.)*3.4*soft(d,vec3(4.6,.8,.3),vec3(0,0,1),vec3(0,1,0),vec2(.55,3.4),r);
+  l+=vec3(1.)*2.8*soft(d,vec3(.3,5.,.2),vec3(1,0,0),vec3(0,0,1),vec2(2.6,1.1),r);
+  l+=vec3(1.,.93,.86)*.9*soft(d,vec3(1.6,-.6,6.),vec3(1,0,0),vec3(0,1,0),vec2(.7,1.6),r);
+  return c+l*day;}
+`;
+const FS = `#version 300 es
+precision highp float;
+uniform vec2 R; uniform vec4 look; uniform float lid, aa, roll, led, night; out vec4 o;
+mat3 H; float gm, glow;
+${metal}float smax(float a,float b,float k){float h=max(k-abs(a-b),0.)/k;return max(a,b)+h*h*k*.25;}
 float smin(float a,float b,float k){return -smax(-a,-b,k);}
 float ell(vec3 p,vec3 r){float a=length(p/r),b=length(p/(r*r));return a*(a-1.)/b;}
 float rbox(vec3 p,vec3 b,float r){vec3 q=abs(p)-b+r;return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.)-r;}
@@ -58,17 +77,6 @@ vec2 map(vec3 p){
   d=U(d,vec2(beak*.9,1.));
   return d;}
 vec3 nor(vec3 p,float e){vec2 k=vec2(1,-1)*e;return normalize(k.xyy*map(p+k.xyy).x+k.yyx*map(p+k.yyx).x+k.yxy*map(p+k.yxy).x+k.xxx*map(p+k.xxx).x);}
-float soft(vec3 d,vec3 c,vec3 u,vec3 v,vec2 s,float r){ // 네모난 조명판. 거칠수록 가장자리가 번진다
-  vec3 n=normalize(cross(u,v)); float k=dot(c,n)/dot(d,n); if(k<0.)return 0.; vec3 h=d*k-c; vec2 q=abs(vec2(dot(h,u),dot(h,v)))-s; float w=.05+r*2.6;
-  return smoothstep(w,-w,q.x)*smoothstep(w,-w,q.y);}
-vec3 env(vec3 d,float r){
-  vec3 c=mix(vec3(.045,.042,.04),vec3(.17,.18,.20),smoothstep(-.55-r,.75+r,d.y));
-  c+=vec3(.20,.19,.18)*smoothstep(-.35+r*.3,-1.,d.y);
-  c+=vec3(1.,.97,.93)*4.6*soft(d,vec3(-4.2,2.6,2.6),normalize(vec3(.55,0,.84)),vec3(0,1,0),vec2(1.7,2.5),r);
-  c+=vec3(.90,.95,1.)*3.4*soft(d,vec3(4.6,.8,.3),vec3(0,0,1),vec3(0,1,0),vec2(.55,3.4),r);
-  c+=vec3(1.)*2.8*soft(d,vec3(.3,5.,.2),vec3(1,0,0),vec3(0,0,1),vec2(2.6,1.1),r);
-  c+=vec3(1.,.93,.86)*.9*soft(d,vec3(1.6,-.6,6.),vec3(1,0,0),vec3(0,1,0),vec2(.7,1.6),r);
-  return c;}
 float occ(vec3 p,vec3 n){float a=0.,s=1.;for(int i=1;i<5;i++){float h=.05*float(i*i)*.55;a+=(h-map(p+n*h).x)*s;s*=.6;}return clamp(1.-1.7*a,0.,1.);}
 float march(vec3 ro,vec3 rd,int n,float far){float t=.01;gm=0.;for(int i=0;i<n;i++){vec2 h=map(ro+rd*t);if(h.x<.0007*(1.+t*.3)){gm=h.y;return t;}t+=h.x*.92;if(t>far)break;}return -1.;}
 vec3 trace(vec3 ro,vec3 rd,out float hit){
@@ -78,7 +86,8 @@ vec3 trace(vec3 ro,vec3 rd,out float hit){
     if(t<0.){ if(b>0)col+=th*env(rd,rough)*(b>1?.35:1.); return col; }
     if(b==0)hit=1.; else {float w=.88*smoothstep(.12,.55,t); col+=th*w*mix(vec3(.13,.075,.05),env(rd,1.),.5); th*=1.-w;} // 거친 구리에는 먼 것이 흐리게만 비친다
     vec3 p=ro+rd*t,n=nor(p,.0012); float m=gm; vec3 q=p.y>-.5?headAt(p):p;
-    float ao=occ(p,n); vec3 irr=(env(n,1.)*.5+.12)*ao;
+    float ao=occ(p,n); vec3 irr=(env(n,1.)*.5+.12*(1.-.92*night))*ao;
+    if(night>0.&&p.y>-.5&&(m<1.5||m>3.5&&m<4.5)){ vec3 e=eyeAt(q); float k=length(e-vec3(0,0,.03)); col+=th*glow*vec3(1.,.40,.10)*.046*exp(-k*k*14.)/(.05+k*k)*max(0.,dot(normalize(vec3(0,0,.16)-e),vec3(0,0,1))*.35+.65)*ao; }
     if(m<1.5){
       float big=fbm(q*2.3),fine=fbm(q*vec3(9.,38.,9.));
       vec3 g=vec3(noise(q*7.+3.),noise(q*7.+11.),noise(q*7.+23.))-.5; vec3 g2=vec3(noise(q*70.),noise(q*70.+9.),noise(q*70.+19.))-.5;
@@ -97,6 +106,7 @@ vec3 trace(vec3 ro,vec3 rd,out float hit){
       float iris=smoothstep(.142,.132,l)*smoothstep(.052,.062,l),fib=.55+.45*noise(vec3(an*13.,l*16.,3.))+.35*sin(an*48.)*.3;
       float open=smoothstep(.012,-.012,abs(e.y)-.19*lid);
       col+=th*open*(vec3(1.,.40,.10)*iris*fib*mix(1.05,.30,smoothstep(.055,.14,l))+vec3(1.,.55,.22)*.9*smoothstep(.007,.0,abs(l-.060)));
+      if(night>0.)col+=th*open*glow*vec3(1.,.42,.09)*iris*(.15+fib*fib*1.3)*mix(4.6,1.5,smoothstep(.055,.14,l));
       col+=th*vec3(.05,.028,.018)*smoothstep(.17,.15,l);
       float cf=pow(1.-max(dot(n,-rd),0.),1.5); th*=mix(vec3(.75,.62,1.25),vec3(.7,1.2,1.),cf);
       col+=th*vec3(.006,.006,.008); th*=F; rough=.02;
@@ -113,11 +123,15 @@ vec3 trace(vec3 ro,vec3 rd,out float hit){
   return col+th*env(rd,max(rough,.4))*.4;}
 void main(){
   float a=look.x,b=-look.y,z=roll; H=mat3(cos(z),sin(z),0,-sin(z),cos(z),0,0,0,1)*mat3(1,0,0, 0,cos(b),sin(b), 0,-sin(b),cos(b))*mat3(cos(a),0,sin(a), 0,1,0, -sin(a),0,cos(a));
+  glow=night*smoothstep(.05,.9,lid);
   vec4 s=vec4(0); int N=int(aa);
   for(int i=0;i<N;i++)for(int j=0;j<N;j++){
     vec2 u=(gl_FragCoord.xy+(vec2(i,j)+.5)/aa-.5-.5*R)/R.y; vec3 ro=vec3(0,-.10,7.4),rd=normalize(vec3(u*.420-vec2(0,.030),-1.));
     float h; vec3 c=trace(ro,rd,h)*.92; c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14); s+=vec4(pow(clamp(c,0.,1.),vec3(1./2.2)),1.)*h;}
-  o=s/(aa*aa);}`;
+  o=s/(aa*aa);
+  if(night>0.){ // 눈빛이 공기 중에 번진 만큼 더한다. 알파는 그대로라 몸 밖으로 새면 바탕 위에 빛만 얹힌다
+    vec2 u=(gl_FragCoord.xy-.5*R)/R.y; for(int i=0;i<2;i++){ float sx=i==0?1.:-1.; vec3 p=transpose(H)*vec3(.345*sx,.17,.62)+vec3(0,.10,-.04),n=transpose(H)*vec3(.259*sx,0,.966);
+      vec2 c=((p.xy-vec2(0,-.10))/(7.4-p.z)+vec2(0,.030))/.420; float d=length(u-c); o.rgb+=glow*clamp(n.z*1.3,0.,1.)*vec3(1.,.46,.14)*(.20*exp(-d*d*260.)+.085*exp(-d*11.)); } }}`;
 const cv = document.getElementById('face'); if (!cv) return;
 const gl = cv.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'low-power', failIfMajorPerformanceCaveat: !window.faceForce }); if (!gl) return;
 // 그래픽 가속이 없으면(소프트웨어 렌더링) 정지 그림을 그대로 둔다
@@ -133,14 +147,15 @@ const par = gl.getExtension('KHR_parallel_shader_compile');
 const ready = () => { if (gl.isContextLost()) return; if (par && !gl.getProgramParameter(pr, par.COMPLETION_STATUS_KHR)) return setTimeout(ready, 60); start(); };
 const start = () => {
 if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.error('창구리 셰이더', gl.getAttachedShaders(pr).map(s => gl.getShaderInfoLog(s)).join('\n')); return; } gl.useProgram(pr);
-const at = n => gl.getUniformLocation(pr, n), uR = at('R'), uL = at('look'), uI = at('lid'), uA = at('aa'), uT = at('roll'), uD = at('led');
+const at = n => gl.getUniformLocation(pr, n), uR = at('R'), uL = at('look'), uI = at('lid'), uA = at('aa'), uT = at('roll'), uD = at('led'), uN = at('night');
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
-let scale = Math.min(devicePixelRatio || 1, 1.5), goal = [-.42, .04], now = [-.42, .04], eye = [-.42, .04], lid = 1, blink = 0, seen = true, raf = 0, still = 0, last = 0, slow = 0, idle = 0, busy = 0, tilt = 0, lean = 0, led = 5, moving = false, dead = false;
+let scale = Math.min(devicePixelRatio || 1, 1.5), goal = [-.42, .04], now = [-.42, .04], eye = [-.42, .04], lid = 1, blink = 0, seen = true, raf = 0, still = 0, last = 0, slow = 0, idle = 0, busy = 0, tilt = 0, lean = 0, led = 5, moving = false, dead = false, night = matchMedia('(prefers-color-scheme:dark)').matches ? 1 : 0, open = 0;
+{ const t = document.documentElement.dataset.theme; if (t) night = t === 'dark' ? 1 : 0; }
 const draw = aa => {
   // 멈춘 장면은 화질을 낮춘 기기에서도 또렷하게 그린다
   const k = aa > 1 ? Math.max(scale, 1) : scale, w = Math.max(2, Math.round(cv.clientWidth * k)), h = Math.max(2, Math.round(cv.clientHeight * k));
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
-  gl.viewport(0, 0, w, h); gl.uniform2f(uR, w, h); gl.uniform4f(uL, now[0], now[1], Math.max(-.05, Math.min(.05, (eye[0] - now[0]) * .16)), Math.max(-.04, Math.min(.04, -(eye[1] - now[1]) * .16))); gl.uniform1f(uI, lid); gl.uniform1f(uA, aa); gl.uniform1f(uT, tilt); gl.uniform1f(uD, led); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.viewport(0, 0, w, h); gl.uniform2f(uR, w, h); gl.uniform4f(uL, now[0], now[1], Math.max(-.05, Math.min(.05, (eye[0] - now[0]) * .16)), Math.max(-.04, Math.min(.04, -(eye[1] - now[1]) * .16))); gl.uniform1f(uI, lid); gl.uniform1f(uA, aa); gl.uniform1f(uT, tilt); gl.uniform1f(uD, led); gl.uniform1f(uN, night); gl.drawArrays(gl.TRIANGLES, 0, 3);
   cv.classList.add('on');
 };
 const tick = t => {
@@ -149,9 +164,11 @@ const tick = t => {
   if (scale <= .6 && slow > 90) { dead = true; cv.classList.remove('on'); return; } // 그래도 느리면 정지 그림으로 돌아간다
   for (let i = 0; i < 2; i++) { eye[i] += (goal[i] - eye[i]) * (1 - Math.exp(-dt * 14)); now[i] += (goal[i] * .9 - now[i]) * (1 - Math.exp(-dt * 4.5)); }
   tilt += (lean - tilt) * (1 - Math.exp(-dt * 6));
-  if (blink) { const k = (t - blink) / 190; lid = k >= 1 ? (blink = 0, 1) : Math.max(.06, Math.abs(1 - 2 * k)); }
+  if (open) { // 불이 꺼지고 나서 눈을 뜬다
+    const k = (t - open) / 520; lid = k <= 0 ? .001 : k >= 1 ? (open = 0, 1) : 1 - (1 - k) ** 3; }
+  else if (blink) { const k = (t - blink) / 190; lid = k >= 1 ? (blink = 0, 1) : Math.max(.06, Math.abs(1 - 2 * k)); }
   const move = Math.hypot(goal[0] * .9 - now[0], goal[1] * .9 - now[1]) + Math.hypot(goal[0] - eye[0], goal[1] - eye[1]) + Math.abs(lean - tilt);
-  if (move > .004 || blink) { still = 0; draw(1); moving = true; wake(); } else if (!still) { still = 1; draw(2); last = 0; moving = false; }
+  if (move > .004 || blink || open) { still = 0; draw(1); moving = true; wake(); } else if (!still) { still = 1; draw(2); last = 0; moving = false; }
 };
 const wake = () => { if (!raf) raf = requestAnimationFrame(tick); };
 const aim = (x, y) => { const r = cv.getBoundingClientRect(), dx = x - r.left - r.width / 2, dy = y - r.top - r.height * .42; goal = [Math.atan(dx / 380) * .92, Math.atan(dy / 420) * .42]; idle = performance.now(); wake(); };
@@ -161,7 +178,9 @@ new IntersectionObserver(e => { seen = e[0].isIntersecting; if (seen) { still = 
 new ResizeObserver(() => { still = 0; wake(); }).observe(cv);
 document.addEventListener('visibilitychange', () => { still = 0; last = 0; wake(); });
 if (!calm) setInterval(() => { if (!seen || document.hidden) return; blink = performance.now(); led = Math.floor(Math.random() * 8); if (performance.now() - idle > 6000) { goal = [(Math.random() - .58) * 1.7, (Math.random() - .5) * .3]; lean = 0; } wake(); }, 4200);
-window.face = { draw: (x, y, aa, s, z = 0) => { tilt = lean = z; goal = [x, y]; now = [x * .9, y * .9]; eye = [x, y]; if (s) scale = s; draw(aa); return cv.toDataURL('image/png'); } };
+// 화면 모드가 바뀌면 app.js 가 알려 준다. 어두워질 때는 눈을 감고 있다가 뜬다
+addEventListener('mode', e => { night = e.detail ? 1 : 0; still = 0; if (night && !calm) { open = performance.now() + 420; lid = .001; blink = 0; } else { open = 0; lid = 1; if (!calm) blink = performance.now(); } if (seen && !dead) draw(1); wake(); });
+window.face = { aim, night: v => { night = v; }, draw: (x, y, aa, s, z = 0) => { tilt = lean = z; goal = [x, y]; now = [x * .9, y * .9]; eye = [x, y]; if (s) scale = s; draw(aa); return cv.toDataURL('image/png'); } };
 draw(1); wake();
 };
 ready();
