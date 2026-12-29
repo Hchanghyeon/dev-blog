@@ -196,8 +196,8 @@ footer a{padding-block:10px;font-weight:600;text-underline-offset:4px}
 /* 창구리가 비추는 글(spell.js): 어둠은 카드 자리만 뚫린 판, 그 위에 부엉이, 맨 위에 빛 */
 .spell{position:fixed;inset:0;z-index:6;width:100%;height:100%;pointer-events:none}
 .dusk{position:fixed;z-index:4;border-radius:18px;background:rgb(11 9 8 / calc(var(--shut,1) * .95));box-shadow:0 0 0 300vmax rgb(11 9 8 / .95)}
-[data-spell=cast] .face{z-index:5;mask-image:linear-gradient(#000 74%,#0000 97%)}#top.cast{z-index:5;background:none}#top.cast .acts{visibility:hidden}#top.cast .bar img{scale:1.5;transform-origin:20% 20%;transition:scale .22s ease-out}
-[data-spell=cast] .cast .bar .day{display:none!important}[data-spell=cast] .cast .bar .night{display:block!important}
+[data-spell=cast] .face{z-index:5;mask-image:linear-gradient(#000 74%,#0000 97%)}#top.cast{z-index:5;background:none;translate:none!important}#top.cast .acts{visibility:hidden}#top.cast .bar img{scale:1.5;transform-origin:20% 20%;transition:scale .22s ease-out}
+[data-spell=cast] #top.cast .bar .day{display:none!important}[data-spell=cast] #top.cast .bar .night{display:block!important}
 [data-spell=wait]::after{content:"";position:fixed;z-index:6;left:var(--x);top:var(--y);width:var(--w);height:var(--h);border-radius:18px;box-shadow:0 0 0 300vmax #0b0908;animation:lift .3s 1.6s forwards}@keyframes lift{to{visibility:hidden;opacity:0}}
 :root[data-spell]::view-transition-old(root){animation:none;opacity:0}:root[data-spell]::view-transition-new(root){animation:none;opacity:1}:root[data-spell]::view-transition-group(pic){animation-duration:.72s;animation-timing-function:cubic-bezier(.55,0,.1,1)}
 @media(prefers-reduced-motion:reduce){*,::before{animation:none!important;transition:none!important}}

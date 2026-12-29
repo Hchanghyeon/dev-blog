@@ -56,7 +56,7 @@ void main(){ float d=length(vec2(max(abs(q.x)-len,0.),q.y)); if(d>1.)discard; fl
 let fine = 1, gl, cv, dusk, lp, sp, buf, wasm, U = {}, V = {}, run = null, pass = false;
 const make = () => { // 처음 한 번만. 안 되는 기기면 null
   if (gl !== undefined) return gl; gl = null; try { if (sessionStorage.dull) return gl; } catch {} if (calm.matches) return gl;
-  cv = document.createElement('canvas'); cv.className = 'spell'; cv.setAttribute('aria-hidden', 'true');
+  document.querySelector('#top .night')?.setAttribute('loading', 'eager'); cv = document.createElement('canvas'); cv.className = 'spell'; cv.setAttribute('aria-hidden', 'true');
   const g = cv.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, failIfMajorPerformanceCaveat: !window.faceForce }); if (!g) return gl;
   const info = g.getExtension('WEBGL_debug_renderer_info'); if (!window.faceForce && /swiftshader|llvmpipe|softpipe|basic render/i.test(g.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : g.RENDERER))) return gl;
   const prog = (vs, fs) => { const p = g.createProgram(); for (const [t, s] of [[g.VERTEX_SHADER, vs], [g.FRAGMENT_SHADER, fs]]) { const h = g.createShader(t); g.shaderSource(h, s); g.compileShader(h); g.attachShader(p, h); } g.linkProgram(p); if (!g.getProgramParameter(p, g.LINK_STATUS)) { console.error('마법 셰이더', g.getAttachedShaders(p).map(s => g.getShaderInfoLog(s)).join('\n')); return null; } return p; };
@@ -73,7 +73,7 @@ const project = ([a, t, z]) => [1, -1].map(side => { const b = -t, x = .345 * si
   const X = Math.cos(a) * x1 + Math.sin(a) * z2, Y = y2 + .10, Z = -Math.sin(a) * x1 + Math.cos(a) * z2 - .04, d = 7.4 - Z; return [X / d / .42, ((Y + .10) / d + .03) / .42]; });
 const eyes = () => { const f = document.getElementById('face'), r = f?.getBoundingClientRect();
   if (r?.width) { const e = project(window.face?.look() || [-.378, .036, 0]).map(([x, y]) => [r.left + r.width / 2 + x * r.height, r.top + r.height / 2 - y * r.height]); if (e.every(q => q[1] > 12 && q[1] < innerHeight)) return { at: e, r: r.height * .052, big: true }; }
-  const i = [...document.querySelectorAll('#top a img')].find(x => x.offsetWidth), b = i.getBoundingClientRect(); // 큰 부엉이가 안 보이면 왼쪽 위 작은 부엉이가 쏜다
+  const b = ([...document.querySelectorAll('#top a img')].find(x => x.offsetWidth) || document.querySelector('#top a')).getBoundingClientRect(); // 큰 부엉이가 안 보이면 왼쪽 위 작은 부엉이가 쏜다
   return { at: project([-.378, .036, 0]).map(([x, y]) => [b.left + (440 + x * 960 - 150) / 470 * b.width, b.top + (480 - y * 960 - 44) / 470 * b.width]), r: Math.max(3.4, b.width * .10), big: false }; };
 
 const clamp = x => Math.max(0, Math.min(1, x)), ease = x => { x = clamp(x); return x * x * (3 - 2 * x); }, out = x => 1 - (1 - clamp(x)) ** 3;
@@ -101,27 +101,31 @@ const paint = () => { const r = run, g = gl, s = state(), W = innerWidth, H = in
   if (wasm && r.born) { const n = wasm.count(); if (n) { g.useProgram(sp); g.bindVertexArray(buf); g.bufferSubData(g.ARRAY_BUFFER, 0, new Float32Array(wasm.memory.buffer, wasm.list(), n * 8)); g.uniform2f(V.S, W, H); g.uniform1f(V.gain, r.open < 0 ? ease(r.t / 260) : 1 - ease((r.open - END + 180) / 180)); g.enable(g.BLEND); g.blendFuncSeparate(g.ONE, g.ONE, g.ZERO, g.ONE); g.drawArraysInstanced(g.TRIANGLE_STRIP, 0, 4, n); g.bindVertexArray(null); } }
   if (dusk) { dusk.style.opacity = ease(r.t / 260); dusk.style.setProperty('--shut', 1 - s.lit); } };
 const move = dt => { const r = run; for (let left = dt; left > 0;) { const d = Math.min(left, 1000 / 90); left -= d; r.t += d; if (r.open >= 0) r.open += d; if (wasm) { emit(state(), d / 1000); wasm.step(d / 1000); } } };
-const loop = now => { const r = run; if (!r) return; r.real ??= now; if (r.open >= 0) r.from ??= now;
-  if (!window.faceForce && (r.open >= 0 || !r.gone) && now - (r.from ?? r.real) > 2200) { try { sessionStorage.dull = 1; } catch {} gl = null; const a = r.open < 0 && r.a; end(); if (a) { pass = true; a.click(); pass = false; } return; } // 너무 느리면 그만두고 바로 넘어간다
+const loop = now => { try { frame(now); } catch (e) { console.error('빛', e); quit(); } };
+const frame = now => { const r = run; if (!r) return; r.real ??= now; if (r.open >= 0) r.from ??= now;
+  if (!window.faceForce && (r.open >= 0 || !r.gone) && now - (r.from ?? r.real) > 2200) { try { sessionStorage.dull = 1; } catch {} gl = null; return quit(); } // 너무 느리면 그만두고 바로 넘어간다
   const d = r.was ? now - r.was : 16; if (d > 30 && ++r.slow > 3 && fine > .5) { fine *= .8; r.slow = 0; } move(Math.min(60, d)); r.was = now; paint(); // 느린 기기에서는 화질을 낮춘다
   if (r.open < 0 && r.t > GO && !r.gone) go(); if (r.open < 0 && r.t > GO + 5000 || r.open > END) return end(); // 못 넘어갔으면 불을 다시 켠다
   requestAnimationFrame(loop); };
-const end = () => { run = null; cv?.remove(); dusk?.remove(); dusk = null; delete root.dataset.spell; document.querySelector('#top').classList.remove('cast'); window.face?.rest?.(); };
+// 무슨 일이 있어도 까만 판은 남기지 않는다. 그림이 멈춰도 시계(setTimeout)는 돌기 때문에 여기서 걷고, 아직 안 넘어갔으면 글을 연다
+const quit = () => { const a = run && run.open < 0 && !run.gone && run.a; end(); if (a) { pass = true; a.click(); pass = false; } };
+let clock; const guard = ms => { clearTimeout(clock); clock = setTimeout(quit, ms); };
+const end = () => { clearTimeout(clock); run = null; cv?.remove(); dusk?.remove(); dusk = null; delete root.dataset.spell; document.querySelector('#top').classList.remove('cast'); window.face?.rest?.(); };
 const go = () => { const r = run; r.gone = true; const to = r.a.getAttribute('href'); if (to[0] !== '#') try { sessionStorage.spell = JSON.stringify({ to: new URL(r.a.href).pathname, t: Date.now(), box: r.box, eye: r.eye, start: r.start, clock: r.t }); } catch {} pass = true; r.a.click(); pass = false; };
 const cast = (a, still) => { const b = a.getBoundingClientRect(), pad = innerWidth < 760 ? 10 : 16, x = Math.max(6, b.left - pad), y = Math.max(6, b.top - pad), box = [x, y, Math.min(innerWidth - 6, b.right + pad) - x, Math.min(innerHeight - 6, b.bottom + pad) - y], eye = eyes(), e = eye.at[0];
   if (!eye.big) document.querySelector('#top').classList.remove('away'); document.querySelector('#top').classList.toggle('cast', !eye.big);
   run = { a, box, eye, t: 0, open: -1, slow: 0, start: Math.atan2((e[1] - y - box[3] / 2) / box[3], (e[0] - x - box[2] / 2) / box[2]) / 6.28318 };
-  dusk = document.createElement('div'); dusk.className = 'dusk'; dusk.style.cssText = `left:${x}px;top:${y}px;width:${box[2]}px;height:${box[3]}px;opacity:0`; root.dataset.spell = 'cast'; document.body.append(dusk, cv);
+  dusk = document.createElement('div'); dusk.className = 'dusk'; dusk.style.cssText = `left:${x}px;top:${y}px;width:${box[2]}px;height:${box[3]}px;opacity:0`; root.dataset.spell = 'cast'; document.body.append(dusk, cv); guard(3400);
   if (eye.big) window.face?.fire?.(x + box[2] / 2, y + box[3] / 2); if (a.href[0] !== '#' && a.getAttribute('href')[0] !== '#') { const l = document.createElement('link'); l.rel = 'prefetch'; l.href = a.href; document.head.append(l); }
   if (!still) requestAnimationFrame(loop); };
 // 새 화면으로 바뀐 뒤: 어둠에 뚫린 자리가 카드에서 화면 끝까지 번진다
-const open = () => { const r = run; if (!r) return; const [x, y, w, h] = r.box; dusk?.remove(); dusk = null; document.querySelector('#top').classList.remove('cast'); r.open = 0; r.was = 0;
+const open = () => { const r = run; if (!r) return; const [x, y, w, h] = r.box; dusk?.remove(); dusk = null; document.querySelector('#top').classList.remove('cast'); r.open = 0; r.was = 0; guard(3000);
   r.far = Math.max(...[[0, 0], [innerWidth, 0], [0, innerHeight], [innerWidth, innerHeight]].map(([X, Y]) => Math.hypot(Math.max(0, x - X, X - x - w), Math.max(0, y - Y, Y - y - h)))) + 150; paint(); root.dataset.spell = 'open'; };
 document.addEventListener('click', e => { const a = e.target.closest?.('a.card'); if (pass || !a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   if (run) { e.preventDefault(); if (run.open < 0 && !run.gone) go(); return; } // 한 번 더 누르면 기다리지 않는다
-  if (!make()) return; e.preventDefault(); cast(a); });
+  if (!make()) return; e.preventDefault(); try { cast(a); } catch (x) { console.error('빛', x); end(); pass = true; a.click(); pass = false; } });
 addEventListener('pageshow', e => { if (e.persisted && run) end(); });
-window.spell = { on: () => !!run && run.open < 0, open, end, ready: () => !!make() && !!wasm, pose: (a, t, o = -1) => { if (a) cast(a, true); if (o >= 0 && run.open < 0) open(); move(o >= 0 ? o - run.open : t - run.t); paint(); }, fake: f => { run.eye = f; } };
-if (typeof spelled !== 'undefined' && spelled) { if (make()) { run = { ...spelled, t: spelled.clock, open: -1, slow: 0, born: false }; document.body.append(cv); open(); requestAnimationFrame(loop); } else delete root.dataset.spell; }
+window.spell = { on: to => !!run && run.open < 0 && (!to || run.a.getAttribute('href') === to), busy: () => !!run, open, end, ready: () => !!make() && !!wasm, pose: (a, t, o = -1) => { if (a) cast(a, true); if (o >= 0 && run.open < 0) open(); move(o >= 0 ? o - run.open : t - run.t); paint(); }, fake: f => { run.eye = f; } };
+if (typeof spelled !== 'undefined' && spelled) { if (make()) { run = { ...spelled, t: spelled.clock, open: -1, slow: 0, born: false }; document.body.append(cv); try { open(); requestAnimationFrame(loop); } catch (e) { console.error('빛', e); end(); } } else delete root.dataset.spell; }
 else if (document.querySelector('a.card')) (window.requestIdleCallback || setTimeout)(() => make()); // 누르기 전에 미리 준비한다
 })();
