@@ -89,7 +89,7 @@ h2{font-size:27px;line-height:1.35}
 /* 글 머리 */
 .top .in{padding-block:132px 0}
 .top h1{font-size:clamp(34px,4.600vw,50px);line-height:1.25;letter-spacing:-.04em}
-.top p{max-width:36em;margin-top:10px;color:var(--dim)}
+.top p{max-width:36em;margin-top:10px;color:var(--dim)}.top .when{margin-top:2px;font-size:15px;font-variant-numeric:tabular-nums}
 .top.post .in{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:40px;align-items:center;max-width:1008px;padding-inline:24px}
 .top.post h1{margin-top:4px;font-size:clamp(28px,3.800vw,40px);line-height:1.35}
 .top.post p{margin-top:12px;font-size:15px}.top.post a{display:inline-block;padding-block:8px;text-underline-offset:4px}
