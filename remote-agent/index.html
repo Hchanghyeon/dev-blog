@@ -20,7 +20,7 @@
 <p>마침 저희 집에는 항상 켜져 있는 컴퓨터가 한 대 있었습니다. 바로 <strong>NAS</strong>인데요. 예전부터 사용하고 있었는데 <strong>Container Manager</strong>라는 이름으로 Docker를 지원하고 있어서, 이걸 쓰면 되겠다 싶었습니다.</p>
 <p>그래서 NAS에 Claude Code를 상주 컨테이너로 띄워두고, 밖에서도 개발과 배포를 지시할 수 있는 환경을 만들었습니다. 이 글에서는 어떤 구조로 만들었는지, 실제로 어떻게 쓰고 있는지, 그리고 쓰면서 어떤 문제를 겪었는지 적어보려고 합니다.</p>
 <h2>1. 전체 구조</h2>
-<picture><source media="(max-width:600px)" srcset="/dev-blog/img/remote-agent-1-m.webp" width="1140" height="3108"><img src="/dev-blog/img/remote-agent-1.webp" width="1360" height="984" loading="lazy" decoding="async" alt="폰이나 컴퓨터에서 보낸 할 일이 Anthropic 서버를 거쳐 NAS 안의 에이전트 컨테이너로 전달되고, 에이전트가 작업 폴더의 코드를 고치고, 서비스 컨테이너에 배포하는 구성도"></picture>
+<picture><source media="(max-width:600px)" srcset="/dev-blog/img/remote-agent-1-m.webp" width="1200" height="3168"><img src="/dev-blog/img/remote-agent-1.webp" width="1360" height="1001" loading="lazy" decoding="async" alt="폰이나 컴퓨터에서 보낸 할 일이 Anthropic 서버를 거쳐 NAS 안의 에이전트 컨테이너로 전달되고, 에이전트가 작업 폴더의 코드를 고치고, 서비스 컨테이너에 배포하는 구성도"></picture>
 <p>그림의 화살표는 일이 전달되는 방향입니다. 구성은 크게 네 가지로 나눌 수 있습니다.</p>
 <div class="yb-scroll" tabindex="0"><table>
 <thead>
@@ -52,7 +52,7 @@
 <h2>2. 밖에 있는 폰이 집 안의 NAS에 어떻게 연결될까?</h2>
 <p>아마 이 부분이 가장 궁금하실 것 같은데요. 집 안에 있는 컴퓨터에 밖에서 접속하려면 보통은 공유기에서 <strong>포트포워딩</strong>을 해서 들어올 문을 열어줘야 합니다. 예전에 <a href="/dev-blog/4/">tcpdump로 접속 문제를 찾는 글</a>에서도 봤듯이, 밖에서 출발한 패킷이 집 안의 컴퓨터까지 도착해야 접속이 되니까요.</p>
 <p>그런데 여기서는 문을 열지 않습니다. Claude Code에는 <strong>Remote Control</strong>이라는 기능이 있는데, 컴퓨터에서 <code>claude remote-control</code>을 실행해두면 claude.ai/code나 Claude 앱에서 그 컴퓨터의 Claude Code에게 말을 걸 수 있습니다.</p>
-<picture><source media="(max-width:600px)" srcset="/dev-blog/img/remote-agent-2-m.webp" width="1140" height="1338"><img src="/dev-blog/img/remote-agent-2.webp" width="1360" height="816" loading="lazy" decoding="async" alt="위: 밖에 있는 폰이 먼저 접속하면 공유기에서 막힌다. 아래: 집 안의 에이전트가 먼저 나가서 할 일이 있는지 물어보고, 그 연결로 할 일을 받아온다"></picture>
+<picture><source media="(max-width:600px)" srcset="/dev-blog/img/remote-agent-2-m.webp" width="1200" height="1398"><img src="/dev-blog/img/remote-agent-2.webp" width="1360" height="840" loading="lazy" decoding="async" alt="위: 밖에 있는 폰이 먼저 접속하면 공유기에서 막힌다. 아래: 집 안의 에이전트가 먼저 나가서 할 일이 있는지 물어보고, 그 연결로 할 일을 받아온다"></picture>
 <p>여기서 중요한 것은 <strong>연결을 먼저 거는 쪽</strong>입니다. 밖에서 집으로 들어오는 것이 아니라, 집 안에 있는 에이전트가 먼저 밖으로 나가서 할 일이 있는지 물어보는 것이죠. <a href="https://code.claude.com/docs/en/remote-control">공식 문서</a>에도 밖으로 나가는 HTTPS 요청만 사용하고, 들어오는 포트는 열지 않는다고 적혀 있습니다. 집에서 웹 사이트에 접속할 때 공유기 설정을 건드리지 않는 것과 같다고 보시면 될 것 같아요.</p>
 <p>그리고 코드와 파일은 NAS에 그대로 있고, 명령도 NAS에서 실행됩니다. 컨테이너가 아예 죽어서 직접 들어가 봐야 할 때는 OpenVPN으로 집 네트워크에 접속해서 처리합니다.</p>
 <blockquote class="q-big"><p><strong>그럼 클라우드에서 도는 Claude Code를 쓰면 더 편하지 않을까요?</strong></p></blockquote>
@@ -71,12 +71,12 @@
 <p>컨테이너가 켜지면 <code>start.sh</code>가 실행되면서 에이전트를 띄웁니다. 이것도 뼈대만 남기면 이런 모양입니다.</p>
 <figure class="yb-code is-term"><figcaption><span><i class="badge" style="--line:#9DA0A8;--fill:#393B40" aria-hidden="true" data-t=">"></i>터미널</span><button type="button">복사</button></figcaption><pre tabindex="0"><code><span class="l">#!/bin/bash</span><span class="l">claude update</span><span class="l"></span><span class="l"><span class="c"># </span>화면이 없어도 계속 돌도록 tmux 안에서 실행한다</span><span class="l">tmux new-session <span class="a">-d</span> <span class="a">-s</span> rc-<span class="n">1</span> <span class="a">-c</span> /data '</span><span class="l">  while true; do</span><span class="l"><span class="i" style="width:4ch">    </span>claude remote-control <span class="a">--name</span> nas-<span class="n">1</span></span><span class="l"><span class="i" style="width:4ch">    </span>sleep <span class="n">5</span>      # 끝나면 <span class="n">5</span>초 뒤에 다시 시작</span><span class="l">  done'</span><span class="l"></span><span class="l">exec /bin/bash   # 컨테이너가 꺼지지 않게 붙잡아 둔다</span></code></pre></figure>
 <p><code>tmux</code>를 쓴 이유는 두 가지입니다. 보고 있는 사람이 없어도 프로그램이 계속 돌고, 문제가 생겼을 때는 <code>tmux attach</code>로 붙어서 화면을 그대로 볼 수 있기 때문입니다.</p>
-<picture><source media="(max-width:600px)" srcset="/dev-blog/img/remote-agent-3-m.webp" width="1140" height="1956"><img src="/dev-blog/img/remote-agent-3.webp" width="1360" height="872" loading="lazy" decoding="async" alt="에이전트 컨테이너 안에서 tmux가 remote-control을 실행하고 거기서 대화 세 개가 열린다. /data와 /root는 컨테이너 밖 NAS 폴더에 있어서 컨테이너를 지워도 남는다"></picture>
+<picture><source media="(max-width:600px)" srcset="/dev-blog/img/remote-agent-3-m.webp" width="1200" height="2016"><img src="/dev-blog/img/remote-agent-3.webp" width="1360" height="894" loading="lazy" decoding="async" alt="에이전트 컨테이너 안에서 tmux가 remote-control을 실행하고 거기서 대화 세 개가 열린다. /data와 /root는 컨테이너 밖 NAS 폴더에 있어서 컨테이너를 지워도 남는다"></picture>
 <p>실제로 쓰는 스크립트에는 자동 업데이트가 더 들어 있습니다. 6시간마다 새 버전이 있는지 확인하고 받아두는데, <strong>일하고 있는 에이전트를 재시작하면 하던 일이 끊기게 되겠죠?</strong> 그래서 돌고 있는 대화가 하나도 없을 때만 재시작하고, 12시간 넘게 계속 바쁘면 새벽 4시에서 6시 사이에 재시작하도록 했습니다.</p>
 <h2>4. 실제로 어떻게 쓰고 있을까?</h2>
 <h3>4.1 그냥 말로 시킵니다</h3>
 <p>예를 들어 최근에 GitHub 프로필의 README를 고쳤는데요. 화면을 캡처해서 <strong>"헤더가 너무 위아래가 길다, 사이즈를 작게 해서 최대한 줄였으면 좋겠어"</strong> 라고 보냈더니, 에이전트가 배너를 만드는 코드를 찾아서 고치고, 화면으로 확인한 다음 커밋해서 올리는 것까지 했습니다. 290px이던 배너가 92px로 줄었습니다.</p>
-<picture><source media="(max-width:600px)" srcset="/dev-blog/img/remote-agent-4-m.webp" width="1140" height="1554"><img src="/dev-blog/img/remote-agent-4.webp" width="1360" height="760" loading="lazy" decoding="async" alt="1 내가 말하면 에이전트가 2 코드 찾기, 3 고치기, 4 확인, 5 배포 순서로 일한다. 확인한 중간 결과를 내가 보고 방향을 바꿔준다"></picture>
+<picture><source media="(max-width:600px)" srcset="/dev-blog/img/remote-agent-4-m.webp" width="1200" height="1614"><img src="/dev-blog/img/remote-agent-4.webp" width="1360" height="787" loading="lazy" decoding="async" alt="1 내가 말하면 에이전트가 2 코드 찾기, 3 고치기, 4 확인, 5 배포 순서로 일한다. 확인한 중간 결과를 내가 보고 방향을 바꿔준다"></picture>
 <p>한 번 말을 걸면 대부분 위 순서로 흘러갑니다. 이 중에서 제가 하는 일은 첫 번째와, 중간중간 결과를 보고 방향을 바꿔주는 일입니다.</p>
 <h3>4.2 여러 일을 따로 열어둡니다</h3>
 <p><code>remote-control</code> 하나로 대화를 여러 개 열 수 있습니다. 포트폴리오를 고치는 대화와 웹 게임을 만드는 대화를 따로 열어두는 식인데요. 이렇게 나눠두면 서로의 내용이 섞이지 않고, 하나가 오래 걸리는 동안 다른 하나를 볼 수 있습니다.</p>

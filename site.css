@@ -124,7 +124,7 @@ h2{font-size:27px;line-height:1.35}
 .yb-prose hr{display:none}
 .yb-prose math[display=block]{overflow-x:auto;padding-block:4px;font-size:20px}
 .yb-prose :not(pre)>code{padding:.12em .4em;border-radius:7px;background:var(--soft);color:var(--ink);font:inherit;font-weight:600;-webkit-box-decoration-break:clone;box-decoration-break:clone}
-.yb-prose picture{display:block}.yb-prose img{display:block;max-width:100%;height:auto;border-radius:10px}.is-photo img{width:auto;max-height:560px}
+.yb-prose picture{display:block}.yb-prose picture img{filter:brightness(var(--film))}.yb-prose img{display:block;max-width:100%;height:auto;border-radius:10px}.is-photo img{width:auto;max-height:560px}
 .yb-scroll{overflow-x:auto}
 .yb-prose table{width:100%;border-collapse:separate;border-spacing:0 3px;font-size:15px;line-height:1.5}
 .yb-prose :is(th,td){padding:11px 14px;text-align:left;vertical-align:top;background:var(--soft)}
