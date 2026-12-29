@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>Neutron과 가상 네트워크 | 황창구리의 기록</title><link rel="canonical" href="https://hchanghyeon.github.io/dev-blog/neutron/"><link rel="icon" href="/dev-blog/face-s.webp">
+<meta property="og:type" content="article"><meta property="og:site_name" content="황창구리의 기록"><meta property="og:url" content="https://hchanghyeon.github.io/dev-blog/neutron/"><meta property="og:title" content="Neutron과 가상 네트워크"><meta property="og:description" content="네트워크, 서브넷, 포트, 라우터가 무엇이고 VM이 IP를 어떻게 받는지에 대해 정리한 글입니다."><meta property="og:image" content="https://hchanghyeon.github.io/dev-blog/img/s-neutron.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="750"><meta name="twitter:card" content="summary_large_image">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="네트워크, 서브넷, 포트, 라우터가 무엇이고 VM이 IP를 어떻게 받는지에 대해 정리한 글입니다.">
+<link rel="stylesheet" href="/dev-blog/site.css"></head>
+<body>
+<header id="top"><div class="bar"><a href="/dev-blog/" aria-label="황창구리의 기록 첫 화면"><img src="/dev-blog/face-s.webp" width="36" height="36" alt=""></a><button type="button" id="open" aria-haspopup="dialog" aria-label="메뉴 열기"><i></i><i></i><i></i></button></div></header>
+<dialog id="menu" aria-label="메뉴"><div class="head"><div class="bar"><span></span><button type="button" id="close" aria-label="메뉴 닫기"><i></i><i></i></button></div>
+<input id="q" type="search" placeholder="글 찾기" aria-label="글 찾기" autocomplete="off"></div>
+<div class="list"><div id="found" aria-live="polite"></div><nav aria-label="글"><section><h2><a href="/dev-blog/dev/" data-v="dev">개발<small>3</small></a></h2><a class="item" href="/dev-blog/15/" data-v="post-15"><img src="/dev-blog/img/m-15.webp" width="72" height="45" loading="lazy" alt=""><span>중심 좌표로부터 특정 거리에 속하는 데이터 불러오기</span></a><a class="item" href="/dev-blog/5/" data-v="post-5"><img src="/dev-blog/img/m-5.webp" width="72" height="45" loading="lazy" alt=""><span>공연 예매시 발생하는 좌석 동시성 문제 해결하기</span></a><a class="item" href="/dev-blog/4/" data-v="post-4"><img src="/dev-blog/img/m-4.webp" width="72" height="45" loading="lazy" alt=""><span>서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법</span></a></section><section><h2><a href="/dev-blog/retro/" data-v="retro">회고<small>1</small></a></h2><a class="item" href="/dev-blog/20s-review/" data-v="post-20s-review"><img src="/dev-blog/img/m-20s-review.webp" width="72" height="45" loading="lazy" alt=""><span>개발자가 되기 전 나의 10년 회고록</span></a></section><section><h2><a href="/dev-blog/study/" data-v="study">공부<small>14</small></a></h2><a class="item" href="/dev-blog/hypervisor/" data-v="post-hypervisor"><img src="/dev-blog/img/m-hypervisor.webp" width="72" height="45" loading="lazy" alt=""><span>가상화와 하이퍼바이저</span></a><a class="item" href="/dev-blog/kvm-qemu/" data-v="post-kvm-qemu"><img src="/dev-blog/img/m-kvm-qemu.webp" width="72" height="45" loading="lazy" alt=""><span>KVM과 QEMU</span></a><a class="item" href="/dev-blog/openstack/" data-v="post-openstack"><img src="/dev-blog/img/m-openstack.webp" width="72" height="45" loading="lazy" alt=""><span>클라우드와 OpenStack</span></a><a class="rest" href="/dev-blog/study/">공부 글 14개 모두 보기</a></section></nav></div>
+<p class="links"><a href="/dev-blog/all/" data-v="all">글 전체</a><a href="/dev-blog/about/" data-v="about">소개</a><a href="https://github.com/Hchanghyeon">GitHub</a></p></dialog>
+<main><header class="top post study"><div class="in"><div><p><a href="/dev-blog/study/">공부 · 클라우드 기초 6편</a></p><h1>Neutron과 가상 네트워크</h1><p>2026.12.29</p><p class="made">AI와 함께 공식 문서와 국내외 기술 블로그 같은 레퍼런스를 바탕으로 정리한 글입니다.</p></div><img class="still" src="/dev-blog/img/m-neutron.webp" width="1440" height="900" alt=""></div></header><article class="yb-prose in has-say"><p><a href="/dev-blog/vm-network/">지난 글</a>에서는 VM의 랜선이 서버 안의 가상 스위치에 꽂혀 있다는 것을 알아봤습니다. 그런데 랜선만 꽂는다고 끝이 아니었는데요. <strong>VM의 IP는 누가 정해 주고, 네트워크는 누가 나눠 주는 걸까요?</strong> 이번 글에서는 이 일을 맡고 있는 Neutron에 대해서 이야기해보고자 합니다.</p>
+<h2>스위치만으로는 왜 부족할까?</h2>
+<p>회사 두 곳이 같은 건물을 쓴다고 가정해보겠습니다. 벽마다 랜선을 꽂는 구멍이 있고, 이 구멍이 모두 한 스위치로 이어져 있다면 어떻게 될까요? 우선 A 회사의 컴퓨터에서 B 회사의 컴퓨터가 그대로 보이게 될 것입니다. 그리고 새 컴퓨터를 가져올 때마다 누군가는 겹치지 않는 IP를 하나씩 정해 줘야 합니다.</p>
+<p>클라우드도 똑같습니다. 서버 한 대에 여러 팀의 VM이 섞여 있으니 아래와 같은 일을 해줄 누군가가 필요합니다.</p>
+<ol>
+<li>팀마다 네트워크를 <strong>나눠 준다</strong></li>
+<li>VM마다 겹치지 않는 IP를 <strong>정해 준다</strong></li>
+<li>필요할 때는 네트워크끼리 <strong>이어 준다</strong></li>
+</ol>
+<p>예전 같으면 네트워크 담당자가 장비를 만지면서 하던 일인데요. <u>Neutron은 이 일을 명령어나 웹 화면에서 신청만 하면 되도록 바꿔 줍니다.</u> <a href="/dev-blog/openstack/">세 번째 글</a>에서 클라우드의 특징으로 이야기했던, 담당자를 거치지 않고 직접 쓰는 것과 같은 맥락인 거죠.</p>
+<h2>네트워크, 서브넷, 포트, 라우터</h2>
+<p>Neutron에는 네 가지 이름이 나옵니다. 처음 보면 낯설 수 있지만 모두 실제 네트워크 장비를 흉내 낸 것이라서⁠<sup><a href="https://docs.openstack.org/neutron/latest/install/concepts.html">[1]</a></sup> 사무실에 빗대어 보면 금방 이해할 수 있습니다.</p>
+<img src="/dev-blog/img/neutron-1.webp" width="1360" height="1070" loading="lazy" decoding="async" alt="라우터 하나가 웹용 네트워크와 DB용 네트워크를 잇고, 각 네트워크에 포트로 VM이 두 대씩 연결된 그림">
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>사무실이라면</th>
+<th>Neutron 이름</th>
+<th>하는 일</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>우리 팀만 쓰는 스위치</td>
+<td><strong>네트워크</strong></td>
+<td>서로 바로 통신할 수 있는 범위를 나눕니다</td>
+</tr>
+<tr>
+<td>우리 팀이 쓸 내선번호 범위</td>
+<td><strong>서브넷</strong></td>
+<td>이 네트워크에서 쓸 IP의 범위입니다</td>
+</tr>
+<tr>
+<td>벽에 있는 랜선 구멍</td>
+<td><strong>포트</strong></td>
+<td>VM 하나가 꽂히는 자리. MAC과 IP가 정해져 있습니다</td>
+</tr>
+<tr>
+<td>팀과 팀 사이의 복도</td>
+<td><strong>라우터</strong></td>
+<td>서로 다른 네트워크를 이어 줍니다</td>
+</tr>
+</tbody>
+</table></div>
+<p>여기서 네트워크와 서브넷이 조금 헷갈릴 수 있는데요. <strong>네트워크</strong>는 "누구와 연결되어 있는가"이고 <strong>서브넷</strong>은 "그 안에서 어떤 번호를 쓰는가"라고 생각하시면 됩니다.</p>
+<h3>서브넷의 /24는 무슨 뜻일까?</h3>
+<p>서브넷을 만들 때는 <code>10.0.1.0/24</code> 처럼 범위를 적어 줍니다. 뒤에 붙은 <code>/24</code> 는 앞의 24비트가 네트워크 번호라는 뜻인데요.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/intro-basic-networking.html">[2]</a></sup> IP 주소는 숫자 네 칸이고 한 칸이 8비트이니까, 앞의 세 칸은 고정이고 마지막 한 칸만 바꿔 쓸 수 있다는 이야기입니다.</p>
+<p><code>10.0.1</code> 까지가 동 이름이고 마지막 숫자가 집 번호라고 보시면 쉽습니다. 동 이름이 같으면 이웃이니 직접 찾아가면 되고, 동 이름이 다르면 <dfn tabindex="0" role="button" aria-describedby="say-neutron-1">라우터</dfn>에게 맡겨야 하는 것이죠.</p>
+<h3>직접 만들어 보기</h3>
+<p>위 그림의 왼쪽을 만드는 명령어는 아래와 같습니다. 공식 문서에 있는 명령어에서 이름과 IP만 바꾼 예시입니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/deploy-ovs-selfservice.html">[3]</a></sup></p>
+<figure class="yb-code is-term"><figcaption><span><i class="badge" style="--line:#9DA0A8;--fill:#393B40" aria-hidden="true" data-t=">"></i>터미널</span><button type="button">복사</button></figcaption><pre tabindex="0"><code><span class="l"><span class="c"># </span><span class="f">1</span>. 네트워크를 만든다</span><span class="l">openstack network create web-net</span><span class="l"></span><span class="l"><span class="c"># </span><span class="f">2</span>. 그 네트워크에서 쓸 IP 범위를 정한다</span><span class="l">openstack subnet create <span class="a">--subnet-range</span> <span class="n">10</span>.<span class="n">0</span>.<span class="n">1</span>.<span class="n">0</span>/<span class="n">24</span> \</span><span class="l">  <span class="f">--network</span> web-net web-subnet</span><span class="l"></span><span class="l"><span class="c"># </span><span class="f">3</span>. 라우터를 만들고 서브넷을 연결한다</span><span class="l">openstack router create router1</span><span class="l">openstack router add subnet router1 web-subnet</span></code></pre></figure>
+<p>그런데 포트를 만드는 명령은 보이지 않죠? VM을 만들면서 네트워크를 지정하면 포트가 자동으로 생기기 때문인데요. 물론 IP를 미리 정해 두고 싶을 때처럼 포트를 먼저 만들어 둘 수도 있습니다.</p>
+<h2>VM은 자기 IP를 어떻게 알게 될까?</h2>
+<p>여기서 재미있는 점이 하나 있습니다. <u>IP는 VM이 켜지기 전에 이미 정해져 있습니다.</u> 포트가 만들어질 때 Neutron이 서브넷의 범위에서 하나를 골라 두기 때문입니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/intro-os-networking.html">[4]</a></sup></p>
+<blockquote class="q-big"><p><strong>그럼 이제 막 켜진 VM은 그 IP를 어떻게 알 수 있을까요?</strong></p></blockquote>
+<p>호텔에 도착한 손님과 비슷합니다. 방은 예약할 때 이미 정해졌지만 손님은 몇 호인지 모르죠. 그래서 프런트에 물어보게 됩니다. 이때 프런트 역할을 하는 것이 <strong>DHCP</strong> 서버입니다.</p>
+<img src="/dev-blog/img/neutron-2.webp" width="1360" height="970" loading="lazy" decoding="async" alt="VM과 DHCP 서버가 IP가 필요하다, 이 IP는 어떠냐, 그걸 쓰겠다, 확정이라는 네 번의 대화를 주고받는 그림">
+<p><strong>동작 방식</strong></p>
+<ol>
+<li><strong>VM → 모두에게</strong>: "저는 이 <dfn tabindex="0" role="button" aria-describedby="say-neutron-2">MAC 주소</dfn>를 가진 컴퓨터인데 IP가 필요합니다."</li>
+<li><strong>DHCP 서버 → VM</strong>: "<code>10.0.1.5</code> 는 어떠세요?"</li>
+<li><strong>VM → DHCP 서버</strong>: "네, 그걸로 쓰겠습니다."</li>
+<li><strong>DHCP 서버 → VM</strong>: "확정되었습니다."</li>
+</ol>
+<p>이 네 단계는 OpenStack만의 방식이 아니라 집에서 노트북이 공유기에게 IP를 받을 때도 똑같습니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/intro-basic-networking.html">[2]</a></sup> 1번에서 "모두에게" 보내는 이유는 아직 누가 DHCP 서버인지도 모르기 때문입니다. 이렇게 같은 네트워크 전체에 보내는 것을 <dfn tabindex="0" role="button" aria-describedby="say-neutron-3">브로드캐스트</dfn>라고 합니다.</p>
+<p>공유기와 다른 점은 아무 번호나 주지 않는다는 것인데요. Neutron이 관리하는 DHCP 서버는 예약 명단을 가지고 있어서 포트에 적힌 바로 그 IP를 알려 줍니다. 이때 실제로 응답하는 것은 <dfn tabindex="0" role="button" aria-describedby="say-neutron-4">dnsmasq</dfn>라는 프로그램입니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/intro-os-networking.html">[4]</a></sup></p>
+<p>이때 IP만 알려 주는 것은 아닙니다. 다른 네트워크로 갈 때 찾아가야 하는 라우터의 주소도 같이 알려 줍니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/intro-basic-networking.html">[2]</a></sup> 체크인하면서 방 번호와 함께 출구 위치도 듣는 셈이죠.</p>
+<p>그럼 손님이 아주 많아지면 예약 명단은 어떻게 될까요? Neutron은 보통 네트워크마다 dnsmasq를 하나씩 띄우고, 그 네트워크의 VM을 모두 명단에 적습니다. 그런데 2018년 LINE의 글을 보면 큰 네트워크 하나에 VM을 아주 많이 두려니 명단 파일이 지나치게 커지는 것이 문제였다고 합니다. 그래서 명단을 잘게 나누고, 서버마다 하나씩 띄운 dnsmasq가 자기 서버에 있는 VM의 것만 읽게 했습니다.⁠<sup><a href="https://engineering.linecorp.com/ko/blog/openstack-summit-vancouver-2018-recap-2-2/">[5]</a></sup> 큰 프런트 하나 대신 층마다 작은 프런트를 둔 것과 비슷합니다.</p>
+<blockquote class="q-big"><p><strong>VM 안에서 IP를 마음대로 바꿔 버리면 어떻게 될까요?</strong></p></blockquote>
+<p>VM 안에서는 무엇이든 할 수 있으니 옆 VM의 IP로 바꿔서 그 VM인 척해 볼 수도 있습니다. 하지만 소용이 없습니다! 포트에 적힌 MAC과 IP로 보낸 데이터가 아니면 내보내지 않는 규칙이 보안 그룹에 기본으로 들어 있기 때문입니다. VM이 DHCP 서버인 척하면서 이웃에게 엉뚱한 IP를 나눠 주는 것도 막아 둡니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/intro-os-networking.html">[4]</a></sup> IP를 바꾸고 싶다면 VM 안이 아니라 포트에서 바꿔야 하는 거죠.</p>
+<h2>두 팀이 같은 IP를 써도 괜찮을까?</h2>
+<p>A 팀이 <code>10.0.1.0/24</code> 를 쓰고 있는데 B 팀도 똑같이 <code>10.0.1.0/24</code> 를 쓰고 싶다면 어떻게 될까요? 보통의 네트워크라면 IP가 겹쳐서 문제가 됩니다. 그런데 Neutron에서는 괜찮습니다! 프로젝트마다 주소를 자유롭게 정할 수 있고 서로 겹쳐도 된다고 문서에도 적혀 있습니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/intro-os-networking.html">[4]</a></sup></p>
+<blockquote class="q-big"><p><strong>DHCP 서버와 라우터는 같은 서버에서 돌고 있을 텐데 어떻게 헷갈리지 않는 걸까요?</strong></p></blockquote>
+<p>답은 리눅스의 <strong>네트워크 네임스페이스</strong>라는 기능에 있습니다. 서버 한 대 안에 네트워크용 방을 여러 개 만드는 것인데요. 방마다 랜카드도, <dfn tabindex="0" role="button" aria-describedby="say-neutron-5">라우팅 테이블</dfn>도, 방화벽 규칙도 따로 가지고 있습니다.⁠<sup><a href="https://man7.org/linux/man-pages/man7/network_namespaces.7.html">[6]</a></sup></p>
+<img src="/dev-blog/img/neutron-3.webp" width="1360" height="870" loading="lazy" decoding="async" alt="서버 한 대 안에 방이 둘 있고, 두 방의 라우터가 같은 10.0.1.1 주소를 쓰지만 벽으로 나뉘어 있는 그림">
+<p>아파트 단지가 달라도 101호는 단지마다 하나씩 있는 것과 같습니다. 택배 기사님이 단지 안에 들어와 있다면 "101호"만 듣고도 헷갈릴 일이 없겠죠. <u>같은 주소라도 어느 방에서 찾느냐에 따라 다른 곳이 되는 것입니다.</u> 문서에서도 겹치는 IP를 지원하기 위해 이 기능이 필요하다고 설명하고 있습니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/intro-network-namespaces.html">[7]</a></sup></p>
+<p>말로만 들으면 잘 와닿지 않을 수 있는데요. 44BITS의 글에 이것을 눈으로 확인하는 실험이 있습니다. <code>direct_netns</code> 라는 방을 하나 만들어서 그 안에서만 웹 서버(nginx)를 켜고, 방 바깥과 방 안에서 똑같은 명령을 실행해 본 것입니다.⁠<sup><a href="https://www.44bits.io/ko/post/container-network-2-ip-command-and-network-namespace">[8]</a></sup></p>
+<figure class="yb-code is-term"><figcaption><span><i class="badge" style="--line:#9DA0A8;--fill:#393B40" aria-hidden="true" data-t=">"></i>터미널</span><button type="button">복사</button></figcaption><pre tabindex="0"><code><span class="l"><span class="c"># </span>방 바깥에서</span><span class="l">$ curl <span class="n">127</span>.<span class="n">0</span>.<span class="n">0</span>.<span class="n">1</span></span><span class="l">curl: (<span class="n">7</span>) Failed to connect to <span class="n">127</span>.<span class="n">0</span>.<span class="n">0</span>.<span class="n">1</span> port <span class="n">80</span>: Connection refused</span><span class="l"></span><span class="l"><span class="c"># </span>방 안에서</span><span class="l">$ ip netns exec direct_netns curl <span class="n">127</span>.<span class="n">0</span>.<span class="n">0</span>.<span class="n">1</span></span><span class="l">&#x3C;title>Welcome to nginx!&#x3C;/title>   # 앞뒤는 줄였습니다</span></code></pre></figure>
+<p><code>127.0.0.1</code> 은 "나 자신"을 가리키는 주소입니다. 같은 컴퓨터에서 같은 주소를 불렀는데도 한쪽은 아무도 없고 한쪽은 웹 서버가 대답합니다. 방마다 "나 자신"조차 따로 있는 것이죠.</p>
+<p>Neutron은 이 방을 용도별로 만듭니다. DHCP 서버가 있는 방은 이름이 <code>qdhcp-</code> 로 시작하고, 라우터가 있는 방은 <code>qrouter-</code> 로 시작합니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/deploy-ovs-selfservice.html">[3]</a></sup> 서버에서 <code>ip netns</code> 를 실행하면 이 방들의 목록을 볼 수 있습니다.</p>
+<p>그리고 이 네임스페이스는 나중에 컨테이너를 이야기할 때 다시 나오게 됩니다. 컨테이너가 자기만의 네트워크를 가지는 것도 같은 기능 덕분이기 때문인데요. 이름을 기억해 두시면 좋을 것 같습니다.</p>
+<h2>라우터는 어떻게 만들어질까?</h2>
+<p>그럼 라우터는 실제로 무엇일까요? 앞에서 본 것처럼 진짜 장비가 아니라 <code>qrouter-</code> 방 하나입니다.</p>
+<p>방 안에는 랜카드가 두 개 있습니다. 하나는 웹용 네트워크에, 다른 하나는 DB용 네트워크에 꽂혀 있는데요. 웹 VM이 DB VM에게 데이터를 보내면 우선 이 방으로 들어오고, 길 안내표를 본 다음 DB 쪽 랜카드로 나가게 됩니다. 한 방에 문이 두 개 있어서 복도 역할을 하는 것이죠.</p>
+<p>이 랜카드도 이름을 보면 구분할 수 있습니다. 이렇게 안쪽 네트워크에 꽂힌 것은 이름이 <code>qr-</code> 로 시작하고, 인터넷처럼 바깥으로 나가는 쪽에 꽂힌 것은 <code>qg-</code> 로 시작합니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/contributor/internals/layer3.html">[9]</a></sup></p>
+<p>반대로 이야기하면, <u>라우터에 연결하지 않은 네트워크는 다른 네트워크와 통신할 수 없습니다.</u> 그래서 DB용 네트워크를 라우터에 연결하지 않으면 다른 네트워크에서 바로 들어올 길이 없는 네트워크가 됩니다.</p>
+<h2>이 일은 누가 하고 있을까?</h2>
+<p>이제 Neutron의 안쪽을 보도록 하겠습니다. Nova에서 주문을 받는 API와 실제로 일하는 <code>nova-compute</code> 가 나뉘어 있었던 것을 기억하시나요? Neutron도 똑같이 나뉘어 있습니다.</p>
+<img src="/dev-blog/img/neutron-4.webp" width="1360" height="1064" loading="lazy" decoding="async" alt="컨트롤러의 Neutron 서버가 메시지 큐를 통해 L2, DHCP, L3 에이전트에게 일을 시키는 그림">
+<ul>
+<li><strong>Neutron 서버</strong>: 주문을 받고 데이터베이스에 적어 두는 사무실입니다. 어떤 네트워크가 있고 어떤 IP를 누가 쓰는지 모두 여기에 있습니다.</li>
+<li><strong><dfn tabindex="0" role="button" aria-describedby="say-neutron-6">에이전트</dfn></strong>: 현장에서 일하는 작업자입니다. 서버의 지시를 메시지 큐로 받습니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/intro-os-networking.html">[4]</a></sup></li>
+</ul>
+<p>작업자는 하는 일에 따라서 나뉘어 있습니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/intro-os-networking.html">[4]</a></sup></p>
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>에이전트</th>
+<th>하는 일</th>
+<th>어디에 있을까</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L2 에이전트</td>
+<td><code>br-int</code> 에 번호표와 규칙을 넣기</td>
+<td>모든 컴퓨트 노드</td>
+</tr>
+<tr>
+<td>DHCP 에이전트</td>
+<td><code>qdhcp</code> 방과 dnsmasq 관리</td>
+<td>컴퓨트 노드나 네트워크 노드</td>
+</tr>
+<tr>
+<td>L3 에이전트</td>
+<td><code>qrouter</code> 방 관리</td>
+<td>주로 네트워크 노드</td>
+</tr>
+</tbody>
+</table></div>
+<p><dfn tabindex="0" role="button" aria-describedby="say-neutron-7">L2, L3</dfn>라는 이름이 어려워 보이지만 L2는 스위치가 하는 일, L3는 라우터가 하는 일이라고 바꿔서 읽으시면 됩니다. <strong>네트워크 노드</strong>는 라우터 같은 네트워크 일을 맡는 서버인데, 설치 안내의 작은 예시에서는 컨트롤러가 이 일까지 같이 합니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/install/overview.html">[10]</a></sup></p>
+<p>이렇게 나뉘어 있어서 좋은 점은 Neutron 서버가 잠깐 멈추더라도 이미 만들어진 스위치와 규칙은 각 서버에 그대로 남아 있다는 것입니다. 새로 만드는 일은 안 되겠지만 데이터가 지나가는 길에는 Neutron 서버가 없기 때문입니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/deploy-ovs-provider.html">[11]</a></sup></p>
+<p>반대로 조심할 점도 있습니다. <strong>사무실 장부에는 있는데 현장에는 없을 수 있다</strong>는 것인데요. blog.oddbit.com의 2015년 글에 이런 이야기가 나옵니다. VM이 IP를 받지 못해서 서버에 들어가 보니 <code>qrouter-</code> 방은 있는데 안에 있어야 할 랜카드가 하나도 없었습니다. 라우터 설정을 지웠다가 다시 넣어 봐도 그대로였고요. L3 에이전트의 기록을 열어 보고 나서야 이유를 알 수 있었는데, 서버의 보안 설정에 막혀서 에이전트가 방을 열지 못하고 있었던 것입니다.⁠<sup><a href="https://blog.oddbit.com/post/2015-03-09-diagnosing-problems-with-an-op/">[12]</a></sup></p>
+<p>장부에 적힌 대로 현장이 만들어졌는지는 현장에 가 봐야 알 수 있습니다. 네트워크가 안 될 때 <code>ip netns exec</code> 로 방 안을 들여다보는 것이 도움이 되는 이유입니다.</p>
+<div class="yb-box has-mark"><p class="q-title"><strong>OVN으로 구성했다면 모습이 다릅니다</strong></p><p>지금까지의 설명은 Open vSwitch 에이전트를 쓰는 구성입니다. OVN을 쓰면 L2 에이전트 대신 <code>ovn-controller</code> 가 서버마다 돌고, DHCP와 라우터도 별도 에이전트 없이 OVN이 직접 처리합니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/config-ml2.html">[13]</a></sup> 그래서 <code>qrouter-</code> 방이 보이지 않는다고 해서 고장은 아닙니다. 네트워크, 서브넷, 포트, 라우터라는 개념은 똑같습니다.</p></div>
+<h2>실제 클라우드에서는 어떻게 쓸까?</h2>
+<p>AWS 같은 클라우드를 써 보셨다면 <dfn tabindex="0" role="button" aria-describedby="say-neutron-8">VPC</dfn>라는 이름이 익숙하실 텐데요. Neutron에는 VPC라는 것이 따로 없습니다. 그럼 OpenStack으로 만든 클라우드에서는 어떻게 할까요?</p>
+<p>kt cloud가 2026년에 쓴 글을 보면, 지금까지 본 네트워크, 서브넷, 라우터, 포트에 보안 그룹까지 묶어서 고객에게는 VPC 하나로 보여 준다고 합니다. 그러면 누군가는 묶는 일을 해야 하는데요. 무엇부터 만들지, 중간에 하나가 실패하면 이미 만든 것은 어떻게 할지, 한 고객이 몇 개까지 만들 수 있는지, 지울 때는 어떤 순서로 지울지를 Neutron 위에 있는 층에서 챙깁니다.⁠<sup><a href="https://superuser.openinfra.org/articles/part-2-building-vpc-networking-with-openstack-neutron-and-ovn/">[14]</a></sup></p>
+<p>그러니까 네트워크나 포트는 블록 조각에 가깝습니다. 클라우드 화면에서 누르는 "VPC 만들기" 버튼 하나는 이 조각들을 순서대로 조립해 주는 버튼인 셈이죠.</p>
+<h2>마무리</h2>
+<p>오늘은 Neutron이 가상 네트워크를 어떻게 나누고 이어 주는지 알아봤습니다. 정리하면 <strong>네트워크</strong>로 범위를 나누고, <strong>서브넷</strong>으로 IP 범위를 정하고, <strong>포트</strong>에 VM을 꽂고, <strong>라우터</strong>로 네트워크끼리 이어 줍니다. 그리고 VM은 켜질 때 DHCP로 자기 IP를 물어보게 되고요.</p>
+<p>그런데 지금까지의 그림에서 슬쩍 넘어간 것이 하나 있습니다. 웹 VM 두 대가 같은 네트워크에 있다고 했는데, 실제로는 1번 서버와 2번 서버에 따로 떨어져 있을 수도 있습니다. <code>br-int</code> 는 서버마다 따로 있는데 말이죠.</p>
+<blockquote class="q-big"><p><strong>서로 다른 서버에 있는 VM이 어떻게 같은 네트워크에 있을 수 있을까요?</strong></p></blockquote>
+<p>다음 글 <a href="/dev-blog/vxlan/">서버를 넘는 가상 네트워크, VLAN과 VXLAN</a>에서 이어서 알아보도록 하겠습니다.</p>
+<h2>참고한 자료</h2>
+<p>번호가 붙은 문장은 2026년 12월 29일에 아래 자료에서 확인했습니다. 비유와 예시, 말풍선의 용어 풀이는 이해를 돕기 위해 붙인 설명입니다.</p>
+<ol>
+<li><a href="https://docs.openstack.org/neutron/latest/install/concepts.html">Neutron 문서, Networking (neutron) concepts</a></li>
+<li><a href="https://docs.openstack.org/neutron/latest/admin/intro-basic-networking.html">Neutron 문서, Basic networking</a></li>
+<li><a href="https://docs.openstack.org/neutron/latest/admin/deploy-ovs-selfservice.html">Neutron 문서, Open vSwitch: Self-service networks</a></li>
+<li><a href="https://docs.openstack.org/neutron/latest/admin/intro-os-networking.html">Neutron 문서, OpenStack Networking</a></li>
+<li><a href="https://engineering.linecorp.com/ko/blog/openstack-summit-vancouver-2018-recap-2-2/">LINE, OpenStack Summit Vancouver 2018 참관 후기(하) (2018)</a> · 기술 블로그</li>
+<li><a href="https://man7.org/linux/man-pages/man7/network_namespaces.7.html">Linux man page, network_namespaces(7)</a></li>
+<li><a href="https://docs.openstack.org/neutron/latest/admin/intro-network-namespaces.html">Neutron 문서, Network namespaces</a></li>
+<li><a href="https://www.44bits.io/ko/post/container-network-2-ip-command-and-network-namespace">44BITS, ip로 직접 만들어보는 네트워크 네임스페이스와 브리지 네트워크 (2021)</a> · 기술 블로그</li>
+<li><a href="https://docs.openstack.org/neutron/latest/contributor/internals/layer3.html">Neutron 문서, Layer 3 Networking in Neutron</a></li>
+<li><a href="https://docs.openstack.org/neutron/latest/install/overview.html">Neutron 문서, Overview (설치 안내)</a></li>
+<li><a href="https://docs.openstack.org/neutron/latest/admin/deploy-ovs-provider.html">Neutron 문서, Open vSwitch: Provider networks</a></li>
+<li><a href="https://blog.oddbit.com/post/2015-03-09-diagnosing-problems-with-an-op/">blog.oddbit.com, Diagnosing problems with an OpenStack deployment (2015)</a> · 기술 블로그</li>
+<li><a href="https://docs.openstack.org/neutron/latest/admin/config-ml2.html">Neutron 문서, ML2 Plug-in</a></li>
+<li><a href="https://superuser.openinfra.org/articles/part-2-building-vpc-networking-with-openstack-neutron-and-ovn/">Superuser(kt cloud), Building VPC Networking with OpenStack Neutron and OVN (2026)</a> · 공식 글</li>
+</ol><aside class="says" aria-label="용어 풀이"><p class="say" id="say-neutron-1"><b>라우터</b>서로 다른 네트워크를 두 개 이상 연결하고, 데이터를 다음 네트워크로 넘겨주는 장비입니다. 게이트웨이라고도 부릅니다. 집의 공유기도 라우터 역할을 합니다.</p><p class="say" id="say-neutron-2"><b>MAC 주소</b>랜카드마다 붙는 고유 번호입니다. IP를 받기 전에도 가지고 있어서, 아직 IP가 없는 VM은 이것으로 자기를 소개합니다.</p><p class="say" id="say-neutron-3"><b>브로드캐스트</b>같은 네트워크에 있는 모두에게 한꺼번에 보내는 방식입니다. 다른 네트워크로는 넘어가지 않습니다.</p><p class="say" id="say-neutron-4"><b>dnsmasq</b>DHCP와 DNS 기능을 가진 작은 오픈소스 프로그램입니다. OpenStack이 따로 만든 것이 아니라 원래 있던 것을 가져다 씁니다.</p><p class="say" id="say-neutron-5"><b>라우팅 테이블</b>어떤 IP로 가려면 어느 쪽으로 보내야 하는지 적어 둔 길 안내표입니다.</p><p class="say" id="say-neutron-6"><b>에이전트</b>서버마다 떠 있으면서 지시를 받아 그 서버에서 실제로 일하는 프로그램입니다.</p><p class="say" id="say-neutron-7"><b>L2, L3</b>네트워크를 층으로 나눠서 부르는 말입니다. L2는 MAC 주소로 같은 네트워크 안에서 전달하는 층, L3는 IP로 다른 네트워크까지 찾아가는 층입니다.</p><p class="say" id="say-neutron-8"><b>VPC</b>클라우드 안에 만드는 나만의 네트워크 공간입니다. Virtual Private Cloud의 줄임말이고, 이 안에서 IP 범위와 길을 직접 정합니다.</p></aside></article><nav class="in more" aria-label="이어서 읽을 글"><h2>이어서 읽기</h2><div class="grid two"><a class="card" href="/dev-blog/vxlan/"><span class="pic study"><img class="still" src="/dev-blog/img/m-vxlan.webp" width="1440" height="900" alt=""></span><span class="txt"><small>공부 · 클라우드 기초 7편 · <time datetime="2026-12-29">2026.12.29</time></small><strong>서버를 넘는 가상 네트워크, VLAN과 VXLAN</strong><span>서로 다른 서버에 있는 VM이 어떻게 같은 네트워크에 있을 수 있는지에 대해 정리한 글입니다.</span></span></a><a class="card" href="/dev-blog/vm-network/"><span class="pic study"><img class="still" src="/dev-blog/img/m-vm-network.webp" width="1440" height="900" alt=""></span><span class="txt"><small>공부 · 클라우드 기초 5편 · <time datetime="2026-12-29">2026.12.29</time></small><strong>VM의 랜선은 어디에 꽂혀 있을까</strong><span>tap과 리눅스 브리지, Open vSwitch로 이어지는 서버 안의 가상 네트워크에 대해 정리한 글입니다.</span></span></a></div></nav></main>
+<footer><div class="in"><p>황창구리의 기록</p><a href="https://github.com/Hchanghyeon">GitHub</a></div></footer>
+<script>const POSTS = [["/dev-blog/container-runtime/","docker run을 하면 일어나는 일","docker run을 하면 일어나는 일 명령어 한 줄이 dockerd, containerd, shim, runc를 거쳐 프로세스가 되는 과정에 대해 정리한 글입니다. 공부 · 클라우드 기초 15편 클라우드 컨테이너 리눅스 도커는 프로그램 하나가 아니다 1단계: 창구에서 기획사로 2단계: 무대 준비하기 3단계: runc가 무대를 세운다 4단계: runc는 퇴근한다 관리자가 꺼지면 컨테이너도 꺼질까? 설치팀만 바꿀 수도 있다 창구와 기획사를 빼는 경우도 있다 마무리 참고한 자료","/dev-blog/img/m-container-runtime.webp"],["/dev-blog/container-image/","컨테이너 이미지는 왜 가벼울까","컨테이너 이미지는 왜 가벼울까 이미지의 레이어와 overlayfs, 그리고 manifest와 digest에 대해 정리한 글입니다. 공부 · 클라우드 기초 14편 클라우드 컨테이너 리눅스 이미지는 무엇일까? 투명 필름을 겹쳐 보기 고친 내용은 맨 위에 쌓인다 여러 장을 한 장으로 보여 주는 overlayfs vm 디스크와는 무엇이 다를까? 순서만 바꿔도 빌드가 빨라진다 그래도 이미지는 작은 편이 좋다 레이어가 진짜인지는 어떻게 알까? 마무리 참고한 자료","/dev-blog/img/m-container-image.webp"],["/dev-blog/container/","컨테이너와 VM은 무엇이 다를까","컨테이너와 vm은 무엇이 다를까 컨테이너가 가상 컴퓨터가 아니라 프로세스인 이유와, 네임스페이스와 cgroup이 하는 일에 대해 정리한 글입니다. 공부 · 클라우드 기초 13편 클라우드 컨테이너 리눅스 vm에서 아까운 것 찾아보기 아파트와 공유 오피스 보이는 것을 나누기: 네임스페이스 쓰는 양을 정하기: cgroup 그럼 vm보다 무조건 좋은 걸까? 마무리 참고한 자료","/dev-blog/img/m-container.webp"],["/dev-blog/live-migration/","켜진 채로 옮기는 라이브 마이그레이션","켜진 채로 옮기는 라이브 마이그레이션 실행 중인 vm을 끄지 않고 다른 서버로 옮기는 원리에 대해 정리한 글입니다. 공부 · 클라우드 기초 12편 클라우드 가상화 openstack 언제 옮겨야 할까? 무엇을 옮겨야 할까? 멈추지 않고 여러 번 복사하기 끝나지 않는 이사 post-copy: 사람 먼저, 짐은 나중에 디스크는 어떻게 할까? 옮겼는데 왜 접속이 안 끊길까? 옮기는 동안 누가 엿보면 어떻게 될까? 마무리 참고한 자료","/dev-blog/img/m-live-migration.webp"],["/dev-blog/nova-scheduling/","VM을 어느 서버에 놓을까","vm을 어느 서버에 놓을까 서버 한 대에 vm을 몇 대까지 올릴지, 여러 서버 중 어디에 놓을지 정하는 방법에 대해 정리한 글입니다. 공부 · 클라우드 기초 11편 클라우드 openstack cpu는 가진 것보다 더 많이 팔 수 있습니다 메모리는 사정이 다릅니다 placement는 자리를 이렇게 계산합니다 점수: 펼쳐 놓기와 모아 놓기 이 둘은 떨어뜨려 주세요 서버 안에도 좋은 자리가 있습니다 cpu를 혼자 쓰게 해주기 마무리 참고한 자료","/dev-blog/img/m-nova-scheduling.webp"],["/dev-blog/cinder-ceph/","Cinder와 Ceph","cinder와 ceph vm과 따로 살아남는 디스크인 볼륨과, 그 데이터를 여러 서버에 나눠 담는 ceph에 대해 정리한 글입니다. 공부 · 클라우드 기초 10편 클라우드 저장소 openstack 호텔 방의 서랍과 내 캐리어 cinder: 볼륨을 맡은 창구 ceph: 여러 서버의 디스크를 하나처럼 조각은 어디에 있을까? 묻지 않고 계산하기 쓸 때는 어떻게 세 벌이 될까? 서버 한 대가 고장 나면? 실제로는 얼마나 크게 쓸까? openstack과 ceph를 함께 쓰면 마무리 참고한 자료","/dev-blog/img/m-cinder-ceph.webp"],["/dev-blog/vm-disk/","VM의 디스크는 어디에 저장될까","vm의 디스크는 어디에 저장될까 vm의 디스크가 되는 파일과 raw, qcow2 형식에 대해 정리한 글입니다. 공부 · 클라우드 기초 9편 클라우드 가상화 저장소 vm의 디스크는 서버에 있는 파일 raw: 있는 그대로 저장하기 qcow2: 쓴 만큼만 저장하기 번호표는 왜 두 장일까? backing file: 원본 위에 얹기 스냅샷: 되돌아갈 지점 남기기 그럼 raw와 qcow2 중 무엇을 써야 할까? 실제로는 어떻게 쓸까? 마무리 참고한 자료","/dev-blog/img/m-vm-disk.webp"],["/dev-blog/vxlan/","서버를 넘는 가상 네트워크, VLAN과 VXLAN","서버를 넘는 가상 네트워크, vlan과 vxlan 서로 다른 서버에 있는 vm이 어떻게 같은 네트워크에 있을 수 있는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 7편 클라우드 네트워크 openstack 무엇이 문제일까? 첫 번째 방법, vlan: 스티커 붙이기 두 번째 방법, vxlan: 상자에 넣어 보내기 vm 1에서 vm 2까지 따라가 보기 주소록은 어떻게 만들어질까? 상자에도 자리가 필요하다: mtu vlan과 vxlan, 무엇을 써야 할까? 실제로는 어떻게 고를까? line의 이야기 마무리 참고한 자료","/dev-blog/img/m-vxlan.webp"],["/dev-blog/neutron/","Neutron과 가상 네트워크","neutron과 가상 네트워크 네트워크, 서브넷, 포트, 라우터가 무엇이고 vm이 ip를 어떻게 받는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 6편 클라우드 네트워크 openstack 스위치만으로는 왜 부족할까? 네트워크, 서브넷, 포트, 라우터 서브넷의 /24는 무슨 뜻일까? 직접 만들어 보기 vm은 자기 ip를 어떻게 알게 될까? 두 팀이 같은 ip를 써도 괜찮을까? 라우터는 어떻게 만들어질까? 이 일은 누가 하고 있을까? 실제 클라우드에서는 어떻게 쓸까? 마무리 참고한 자료","/dev-blog/img/m-neutron.webp"],["/dev-blog/vm-network/","VM의 랜선은 어디에 꽂혀 있을까","vm의 랜선은 어디에 꽂혀 있을까 tap과 리눅스 브리지, open vswitch로 이어지는 서버 안의 가상 네트워크에 대해 정리한 글입니다. 공부 · 클라우드 기초 5편 클라우드 네트워크 openstack 진짜 컴퓨터라면 어떻게 연결할까? 랜선을 대신하는 tap 스위치를 대신하는 리눅스 브리지 바깥으로는 어떻게 나갈까? 서버가 많아지면? open vswitch openstack에서는 어떻게 연결될까? 직접 확인해보고 싶다면 마무리 참고한 자료","/dev-blog/img/m-vm-network.webp"],["/dev-blog/openstack-vm/","OpenStack에서 VM이 만들어지기까지","openstack에서 vm이 만들어지기까지 명령어 한 줄이 여섯 단계를 거쳐서 vm이 되는 과정을 따라가 보는 글입니다. 공부 · 클라우드 기초 4편 클라우드 openstack 우선 주문서부터 써보기 전체 흐름 먼저 보기 1단계 인증: 토큰 받기 2단계 접수: 바로 응답하기 3단계 서버 선택: 후보 줄이기 4단계 디스크: 원본 함께 쓰기 5단계 네트워크: 포트에 연결하기 6단계 부팅: vm 켜기 실제로는 명령어를 직접 칠까? 만들다가 막혔다면 어디를 봐야 할까? 마무리 참고한 자료","/dev-blog/img/m-openstack-vm.webp"],["/dev-blog/openstack/","클라우드와 OpenStack","클라우드와 openstack 서버 여러 대를 묶어서 vm을 나눠 주는 클라우드의 의미와 openstack을 이루는 서비스에 대해 정리한 글입니다. 공부 · 클라우드 기초 3편 클라우드 openstack 서버가 여러 대면 무슨 일이 생길까? 클라우드란? 어디까지 내가 관리해야 할까? 이미 aws가 있는데 왜 직접 만들까? openstack은 어떤 서비스로 이루어져 있을까? 서비스 안쪽은 어떻게 생겼을까? 서비스는 어느 서버에서 돌까? kvm과는 어떻게 연결될까? 마무리 참고한 자료","/dev-blog/img/m-openstack.webp"],["/dev-blog/kvm-qemu/","KVM과 QEMU","kvm과 qemu kvm과 qemu가 일을 어떻게 나눠서 vm 한 대를 돌리는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 2편 클라우드 가상화 컴퓨터 한 대에는 무엇이 필요할까? kvm 없이 qemu만 쓰면 어떻게 될까? vm은 어떻게 동작할까? 실제로는 어떤 함수를 호출할까? 리눅스가 보기에 vm은 프로세스 하나 메모리 주소는 왜 두 번 찾아야 할까? 장치는 어떻게 빠르게 만들까? virtio 빠르게 만들었는데도 느리다면? 직접 확인해보기 마무리 참고한 자료","/dev-blog/img/m-kvm-qemu.webp"],["/dev-blog/hypervisor/","가상화와 하이퍼바이저","가상화와 하이퍼바이저 서버 한 대를 여러 대처럼 나눠 쓰는 방법과 그 일을 하는 하이퍼바이저의 원리에 대해 정리한 글입니다. 공부 · 클라우드 기초 1편 클라우드 가상화 왜 서버를 나눠 쓸까? 아파트로 생각해보기 좋은 하이퍼바이저의 조건 위험한 순간에만 끼어드는 방법: 트랩 그런데 x86에서는 왜 안 됐을까? 해결 방법 1. 실행하기 전에 고쳐 두기 2. 게스트 os가 직접 부탁하게 하기 3. cpu를 고치기 그래서 얼마나 빨라졌을까? 실제 클라우드는 어떻게 바뀌어 왔을까? type 1과 type 2 마무리 참고한 자료","/dev-blog/img/m-hypervisor.webp"],["/dev-blog/15/","중심 좌표로부터 특정 거리에 속하는 데이터 불러오기","중심 좌표로부터 특정 거리에 속하는 데이터 불러오기 특정 중심 좌표로부터 특정 거리에 속하는 게스트 모집 글 불러오기 개발 pickple 성능개선 mysql 공간 자료형 공간 인덱스 하버사인 백엔드 batchsize 1. 기능 1.1 두 좌표 사이의 거리 구하기 - 피타고라스 공식 1.2 두 좌표 사이의 거리 구하기 - 하버사인 공식 2. 성능 테스트 및 개선 2.1 mysql point 자료형 사용하기 2.2 fetch join을 통한 lazy loading n+1 문제 방지 2.3 batch size 조절을 통한 n+1 문제 방지 2.4 성능 개선 후기 기타","/dev-blog/img/m-15.webp"],["/dev-blog/20s-review/","개발자가 되기 전 나의 10년 회고록","개발자가 되기 전 나의 10년 회고록 19살 때부터 29살까지 개발자가 되기 이전 나의 10년 회고록 회고 회고 성장일기 고등학생 시절 기능 경기 대회 취업 준비 대기업 합격 고졸 황그래 사원 회사 생활 시작 군 휴직, 그리고 복직 개발자가 되고 싶다 퇴사 새로운 시작, 대학으로 다양한 경험 컴퓨터공학부 근로 장학생 과 1등을 하다 전공 튜터링 전공 동아리 회장 한국전자전 졸업 작품 전시 컴퓨터공학부 조교 졸업 취업 준비 프로그래머스 백엔드 데브코스 지원 과정 교육 기간 피어 리뷰 pre팀(6명) new팀(4명) 배운 점 현재의 나 마지막으로","/dev-blog/img/m-20s-review.webp"],["/dev-blog/5/","공연 예매시 발생하는 좌석 동시성 문제 해결하기","공연 예매시 발생하는 좌석 동시성 문제 해결하기 프로그래머스 백엔드 데브코스 프로젝트를 진행하며 겪은 동시성 문제를 해결하는 내용에 대한 글입니다. 개발 트러블 슈팅 1. 문제 2. 왜 이런일이 발생되는 걸까? 3. 해결 방법 3.1 낙관적 락 3.2 비관적 락 3.3 redis를 활용한 분산 락(pub - sub) 4. ngrinder를 활용한 락 종류 별 성능 테스트 4.1 낙관적 락 4.2 비관적 락 4.3 redis를 활용한 분산 락 4.4 락 종류 별 비교 4.5 결론 5. 트러블 슈팅 5.1 트랜잭션 안에 좌석 수를 감소시키는 로직에만 낙관적 락 적용해보기","/dev-blog/img/m-5.webp"],["/dev-blog/4/","서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법","서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법 기본적인 네트워크와 클라이언트에서 서버로 접속이 되지 않을 때 해볼 수 있는 트러블 슈팅 방법을 적은 글입니다. 개발 트러블 슈팅 트러블 슈팅을 위한 배경 지식 기본적인 네트워크 환경 ip가 포함된 네트워크 환경 3way handshake tcpdump 예제 클라이언트에서 정상적으로 서버에 접속되는 경우 클라이언트에서 정상적으로 서버에 접속되지 않는 경우 마지막으로 번외","/dev-blog/img/m-4.webp"]];</script><script src="/dev-blog/app.js"></script><script>mark('post-neutron')</script></body></html>

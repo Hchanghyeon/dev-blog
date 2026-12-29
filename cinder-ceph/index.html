@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>Cinder와 Ceph | 황창구리의 기록</title><link rel="canonical" href="https://hchanghyeon.github.io/dev-blog/cinder-ceph/"><link rel="icon" href="/dev-blog/face-s.webp">
+<meta property="og:type" content="article"><meta property="og:site_name" content="황창구리의 기록"><meta property="og:url" content="https://hchanghyeon.github.io/dev-blog/cinder-ceph/"><meta property="og:title" content="Cinder와 Ceph"><meta property="og:description" content="VM과 따로 살아남는 디스크인 볼륨과, 그 데이터를 여러 서버에 나눠 담는 Ceph에 대해 정리한 글입니다."><meta property="og:image" content="https://hchanghyeon.github.io/dev-blog/img/s-cinder-ceph.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="750"><meta name="twitter:card" content="summary_large_image">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="VM과 따로 살아남는 디스크인 볼륨과, 그 데이터를 여러 서버에 나눠 담는 Ceph에 대해 정리한 글입니다.">
+<link rel="stylesheet" href="/dev-blog/site.css"></head>
+<body>
+<header id="top"><div class="bar"><a href="/dev-blog/" aria-label="황창구리의 기록 첫 화면"><img src="/dev-blog/face-s.webp" width="36" height="36" alt=""></a><button type="button" id="open" aria-haspopup="dialog" aria-label="메뉴 열기"><i></i><i></i><i></i></button></div></header>
+<dialog id="menu" aria-label="메뉴"><div class="head"><div class="bar"><span></span><button type="button" id="close" aria-label="메뉴 닫기"><i></i><i></i></button></div>
+<input id="q" type="search" placeholder="글 찾기" aria-label="글 찾기" autocomplete="off"></div>
+<div class="list"><div id="found" aria-live="polite"></div><nav aria-label="글"><section><h2><a href="/dev-blog/dev/" data-v="dev">개발<small>3</small></a></h2><a class="item" href="/dev-blog/15/" data-v="post-15"><img src="/dev-blog/img/m-15.webp" width="72" height="45" loading="lazy" alt=""><span>중심 좌표로부터 특정 거리에 속하는 데이터 불러오기</span></a><a class="item" href="/dev-blog/5/" data-v="post-5"><img src="/dev-blog/img/m-5.webp" width="72" height="45" loading="lazy" alt=""><span>공연 예매시 발생하는 좌석 동시성 문제 해결하기</span></a><a class="item" href="/dev-blog/4/" data-v="post-4"><img src="/dev-blog/img/m-4.webp" width="72" height="45" loading="lazy" alt=""><span>서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법</span></a></section><section><h2><a href="/dev-blog/retro/" data-v="retro">회고<small>1</small></a></h2><a class="item" href="/dev-blog/20s-review/" data-v="post-20s-review"><img src="/dev-blog/img/m-20s-review.webp" width="72" height="45" loading="lazy" alt=""><span>개발자가 되기 전 나의 10년 회고록</span></a></section><section><h2><a href="/dev-blog/study/" data-v="study">공부<small>14</small></a></h2><a class="item" href="/dev-blog/hypervisor/" data-v="post-hypervisor"><img src="/dev-blog/img/m-hypervisor.webp" width="72" height="45" loading="lazy" alt=""><span>가상화와 하이퍼바이저</span></a><a class="item" href="/dev-blog/kvm-qemu/" data-v="post-kvm-qemu"><img src="/dev-blog/img/m-kvm-qemu.webp" width="72" height="45" loading="lazy" alt=""><span>KVM과 QEMU</span></a><a class="item" href="/dev-blog/openstack/" data-v="post-openstack"><img src="/dev-blog/img/m-openstack.webp" width="72" height="45" loading="lazy" alt=""><span>클라우드와 OpenStack</span></a><a class="rest" href="/dev-blog/study/">공부 글 14개 모두 보기</a></section></nav></div>
+<p class="links"><a href="/dev-blog/all/" data-v="all">글 전체</a><a href="/dev-blog/about/" data-v="about">소개</a><a href="https://github.com/Hchanghyeon">GitHub</a></p></dialog>
+<main><header class="top post study"><div class="in"><div><p><a href="/dev-blog/study/">공부 · 클라우드 기초 10편</a></p><h1>Cinder와 Ceph</h1><p>2026.12.29</p><p class="made">AI와 함께 공식 문서와 국내외 기술 블로그 같은 레퍼런스를 바탕으로 정리한 글입니다.</p></div><img class="still" src="/dev-blog/img/m-cinder-ceph.webp" width="1440" height="900" alt=""></div></header><article class="yb-prose in has-say"><p><a href="/dev-blog/vm-disk/">지난 글</a>에서는 VM의 디스크가 서버에 있는 파일이라는 것을 알아봤습니다. 그런데 이 파일은 VM을 지우면 함께 사라지고, 서버 한 대에만 들어 있습니다. <strong>그럼 DB처럼 절대 잃어버리면 안 되는 데이터는 어디에 두어야 할까요?</strong> 이번 글에서는 이 문제를 푸는 <strong>Cinder</strong>와 <strong>Ceph</strong>에 대해서 이야기해보도록 하겠습니다.</p>
+<h2>호텔 방의 서랍과 내 캐리어</h2>
+<p>여행을 가서 호텔에 묵는다고 가정해보겠습니다. 방에 있는 서랍에 물건을 넣어 둘 수는 있지만 체크아웃하면 방은 비워집니다. 반면에 내 캐리어는 방을 옮겨도 그대로 들고 갈 수 있죠. VM의 디스크도 이렇게 두 종류가 있습니다.</p>
+<img src="/dev-blog/img/cinder-ceph-1.webp" width="1360" height="966" loading="lazy" decoding="async" alt="VM을 지우면 임시 디스크는 함께 사라지지만, 볼륨은 남아 있다가 새 VM에 다시 연결되는 그림">
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th></th>
+<th>임시 디스크</th>
+<th>볼륨</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>비유</td>
+<td>방에 딸린 서랍</td>
+<td>내 캐리어</td>
+</tr>
+<tr>
+<td>VM을 지우면</td>
+<td>함께 사라짐</td>
+<td>남아 있음</td>
+</tr>
+<tr>
+<td>다른 VM으로 옮기기</td>
+<td>안 됨</td>
+<td>떼어서 다시 붙이면 됨</td>
+</tr>
+<tr>
+<td>담당</td>
+<td>Nova</td>
+<td>Cinder</td>
+</tr>
+</tbody>
+</table></div>
+<p>앞의 것을 <strong>임시 디스크</strong>(ephemeral disk), 뒤의 것을 <strong>볼륨</strong>(volume)이라고 합니다. 볼륨은 VM에서 떼어 내서 다른 VM에 붙여도 안의 데이터가 그대로 남아 있습니다.⁠<sup><a href="https://docs.openstack.org/arch-design/design-storage/design-storage-concepts.html">[1]</a></sup> <u>VM은 언제든 버리고 다시 만들 수 있게 두고, 잃어버리면 안 되는 데이터만 볼륨에 담는 거죠!</u></p>
+<p>그래서 운영체제는 임시 디스크에 두고 DB의 데이터 폴더만 볼륨에 두는 식으로 나눠서 쓸 수 있습니다. 물론 볼륨에 운영체제까지 담아서 그 볼륨으로 부팅하는 것도 가능합니다.</p>
+<h2>Cinder: 볼륨을 맡은 창구</h2>
+<p>OpenStack에서 볼륨을 담당하는 서비스가 바로 <strong>Cinder</strong>입니다. <a href="/dev-blog/openstack/">세 번째 글</a>에서 디스크 담당이라고 이름만 소개하고 지나갔었는데요. 볼륨을 만들고 VM에 붙이는 명령어는 아래와 같습니다. 문서의 명령어를 바탕으로 이름만 바꾼 예시입니다.⁠<sup><a href="https://docs.openstack.org/cinder/latest/cli/cli-manage-volumes.html">[2]</a></sup></p>
+<figure class="yb-code is-term"><figcaption><span><i class="badge" style="--line:#9DA0A8;--fill:#393B40" aria-hidden="true" data-t=">"></i>터미널</span><button type="button">복사</button></figcaption><pre tabindex="0"><code><span class="l">openstack volume create <span class="a">--size</span> <span class="n">10</span> my-volume</span><span class="l">openstack server add volume my-vm my-volume</span></code></pre></figure>
+<p>첫 줄은 10GB짜리 볼륨을 만들고, 둘째 줄은 <code>my-vm</code> 에 붙입니다. 그럼 VM 안에서는 <code>/dev/vdb</code> 와 같은 새 디스크가 하나 나타나게 됩니다. 컴퓨터에 외장 하드를 꽂은 것과 같은 상황이죠.</p>
+<blockquote class="q-big"><p><strong>그럼 VM이 읽고 쓰는 데이터는 모두 Cinder를 거쳐 가는 걸까요?</strong></p></blockquote>
+<p>그렇지 않습니다! <u>Cinder는 연결할 곳을 알려 줄 뿐이고, 데이터는 서버와 저장소가 직접 주고받습니다.</u> 부동산에서 집을 소개받을 때를 떠올려보시면 되는데요. 중개인은 주소와 열쇠를 건네줄 뿐, 내가 집에 드나들 때마다 중개인을 거치지는 않습니다.</p>
+<img src="/dev-blog/img/cinder-ceph-2.webp" width="1360" height="1086" loading="lazy" decoding="async" alt="Nova가 Cinder에 볼륨을 쓰겠다고 하면 Cinder가 저장소에 준비를 시키고 연결 정보를 돌려주며, 이후 데이터는 컴퓨트 노드와 저장소가 직접 주고받는 그림">
+<p><strong>동작 방식</strong>⁠<sup><a href="https://docs.openstack.org/cinder/latest/contributor/attach_detach_conventions.html">[3]</a></sup></p>
+<ol>
+<li><strong>예약하기</strong>: Nova가 볼륨을 쓰겠다고 하면, Cinder는 볼륨이 비어 있는지 확인하고 <code>attaching</code> 상태로 바꿉니다. 그 사이에 다른 VM이 가져가지 못하게 하는 것입니다.</li>
+<li><strong>연결 정보 받기</strong>: Cinder가 저장소에 준비를 시키고, 저장소의 주소와 인증 정보를 Nova에 돌려줍니다.</li>
+<li><strong>연결하기</strong>: 컴퓨트 노드가 받은 정보로 저장소에 직접 연결하고 VM에 디스크로 붙여 줍니다.</li>
+<li><strong>마무리하기</strong>: 다 됐다고 알려 주면 Cinder가 볼륨의 상태를 사용 중으로 바꿉니다.</li>
+</ol>
+<p>볼륨은 보통 한 번에 VM 하나에만 붙입니다. 여러 VM에 동시에 붙이는 기능도 있지만, 여러 컴퓨터가 함께 써도 되는 파일 시스템을 직접 준비하지 않으면 데이터가 망가질 가능성이 높다고 문서에서 경고하고 있습니다.⁠<sup><a href="https://docs.openstack.org/cinder/latest/admin/volume-multiattach.html">[4]</a></sup></p>
+<blockquote class="q-big"><p><strong>볼륨을 만들 때는 크기만 정하면 되는 걸까요?</strong></p></blockquote>
+<p>크기만큼 중요한 것이 속도입니다. 저장소 하나를 수많은 볼륨이 함께 쓰기 때문에, 볼륨 하나가 쉬지 않고 읽고 쓰면 다른 볼륨까지 느려질 수 있거든요. OpenStack으로 큰 클라우드를 운영하는 유럽입자물리연구소(CERN)의 2017년 글을 보면, 볼륨을 4,000개 넘게 나눠 주고 있었는데 모자란 것은 용량이 아니라 <dfn tabindex="0" role="button" aria-describedby="say-cinder-ceph-1">IOPS</dfn>였다고 합니다.⁠<sup><a href="https://openstack-in-production.blogspot.com/2017/06/experiences-with-cinder-in-production.html">[5]</a></sup></p>
+<p>그래서 볼륨 종류마다 횟수를 제한했습니다. 기본 볼륨은 읽기와 쓰기를 각각 1초에 100번까지, 신청해서 받는 빠른 볼륨은 500번까지 할 수 있게 했는데요. 재미있는 점은 둘 다 <strong>똑같은 장비</strong>에 저장된다는 것입니다.⁠<sup><a href="https://openstack-in-production.blogspot.com/2017/06/experiences-with-cinder-in-production.html">[5]</a></sup> 이렇게 한계를 정해 두는 것을 <strong>QoS</strong>라고 하고, Cinder에서는 볼륨 종류에 연결해 두면 그 종류로 만든 볼륨에 모두 적용됩니다.⁠<sup><a href="https://docs.openstack.org/cinder/latest/admin/basic-volume-qos.html">[6]</a></sup></p>
+<p>그럼 데이터는 진짜 어디에 저장되는 걸까요? Cinder는 창구이기 때문에 뒤에 진짜 저장소가 따로 있어야 합니다. 그리고 저장소마다 맞는 <dfn tabindex="0" role="button" aria-describedby="say-cinder-ceph-2">드라이버</dfn>를 끼워서 여러 종류를 쓸 수 있습니다.⁠<sup><a href="https://docs.openstack.org/cinder/latest/install/get-started-block-storage.html">[7]</a></sup> 그중에서 OpenStack과 자주 함께 이야기되는 것이 바로 <strong>Ceph</strong>입니다.</p>
+<h2>Ceph: 여러 서버의 디스크를 하나처럼</h2>
+<p>볼륨을 저장소 서버 한 대에 모아 두면 어떻게 될까요? VM과 따로 살아남기는 하지만, 이번에는 그 저장소 서버가 고장 나는 순간 모든 볼륨이 멈춥니다. 문제를 옆으로 옮겨 놓은 것뿐이죠.</p>
+<p><strong>Ceph</strong>는 여러 서버에 꽂힌 디스크들을 묶어서 커다란 저장소 하나처럼 쓰게 해주는 소프트웨어입니다. 방법은 간단하게 말하면 두 가지입니다. <strong>잘게 나누고, 여러 벌 저장한다.</strong></p>
+<img src="/dev-blog/img/cinder-ceph-3.webp" width="1360" height="1202" loading="lazy" decoding="async" alt="볼륨 하나를 4MB 조각으로 나누고, 조각마다 서로 다른 서버 세 대에 한 벌씩 저장하는 그림">
+<ol>
+<li><strong>잘게 나눕니다.</strong> 볼륨 하나를 <dfn tabindex="0" role="button" aria-describedby="say-cinder-ceph-3">오브젝트</dfn>라는 조각으로 나눕니다. 따로 정하지 않으면 조각 하나의 크기는 4MB입니다.⁠<sup><a href="https://docs.ceph.com/en/latest/man/8/rbd/">[8]</a></sup> 100GB 볼륨을 가득 채우면 25,600조각이 되는 셈이죠.</li>
+<li><strong>여러 벌 저장합니다.</strong> 조각마다 똑같은 것을 보통 세 벌 만들어서 서로 다른 곳에 둡니다. 두 벌이 없어져도 데이터는 남아 있게 됩니다.⁠<sup><a href="https://docs.ceph.com/en/latest/rados/operations/pools/">[9]</a></sup></li>
+</ol>
+<p>이렇게 Ceph에 담긴 볼륨을 <strong>RBD</strong>(RADOS Block Device)라고 합니다. 지난 글의 QCOW2처럼 쓴 만큼만 자리를 차지하고, 조각이 여러 디스크에 흩어져 있어서 여러 디스크가 나눠서 일할 수 있습니다.⁠<sup><a href="https://docs.ceph.com/en/latest/rbd/">[10]</a></sup></p>
+<p>그리고 디스크를 하나씩 맡아서 조각을 저장하고, 복제하고, 돌려주는 프로그램을 <dfn tabindex="0" role="button" aria-describedby="say-cinder-ceph-4">OSD</dfn>라고 합니다.⁠<sup><a href="https://docs.ceph.com/en/latest/architecture/storage-cluster/">[11]</a></sup> 보통 디스크 하나에 OSD 하나를 둡니다. 서버 10대에 디스크가 12개씩 있다면 OSD가 120개 돌고 있는 거죠.</p>
+<blockquote class="q-big"><p><strong>그럼 1TB를 저장하려면 디스크는 3TB가 필요한 걸까요?</strong></p></blockquote>
+<p>네, 세 벌이면 세 배가 필요합니다. 이것이 아까울 때 쓰는 방법이 <dfn tabindex="0" role="button" aria-describedby="say-cinder-ceph-5">이레이저 코딩</dfn>입니다. 예를 들어 데이터를 4조각으로 나누고 복구용 조각 2개를 붙이면, 똑같이 두 조각을 잃어도 괜찮으면서 공간은 1.5배만 씁니다. 대신 속도가 많이 느려지고, 특히 복구할 때 부담이 큽니다.⁠<sup><a href="https://docs.ceph.com/en/latest/rados/operations/erasure-code/">[12]</a></sup> 그래서 Ceph의 기본은 여전히 복제이고, 이번 글에서도 세 벌을 기준으로 이야기하겠습니다.</p>
+<h2>조각은 어디에 있을까? 묻지 않고 계산하기</h2>
+<p>그런데 여기서 궁금한 점이 생깁니다. 볼륨 하나만 해도 조각이 2만 개가 넘는데요.</p>
+<blockquote class="q-big"><p><strong>그 많은 조각이 어디에 있는지 누가 다 기억하고 있는 걸까요?</strong></p></blockquote>
+<p>가장 쉬운 방법은 위치를 모두 적어 둔 목록을 하나 두는 것입니다. 하지만 그러면 읽을 때마다 모두가 그 목록에 물어봐야 하고, 목록을 가진 서버가 멈추면 전체가 멈추게 됩니다.</p>
+<p>그래서 Ceph는 다른 방법을 씁니다. <u>위치를 기억하지 않고, 필요할 때마다 계산합니다.</u>⁠<sup><a href="https://docs.ceph.com/en/latest/architecture/scalability-high-availability/">[13]</a></sup> 도서관에 비유해보겠습니다. 사서에게 "이 책 어디 있어요?"라고 물으면 줄을 서야 하지만, "제목의 첫 글자가 ㄱ이면 1번 책장"이라는 규칙을 모두가 알고 있다면 물어볼 필요가 없겠죠? 이 규칙의 이름이 <dfn tabindex="0" role="button" aria-describedby="say-cinder-ceph-6">CRUSH</dfn>입니다.</p>
+<img src="/dev-blog/img/cinder-ceph-4.webp" width="1360" height="928" loading="lazy" decoding="async" alt="오브젝트 이름을 계산해서 PG 번호를 얻고, CRUSH가 그 PG를 서로 다른 서버의 OSD 세 개에 배치하는 두 단계 그림">
+<p><strong>동작 방식</strong>⁠<sup><a href="https://docs.ceph.com/en/latest/architecture/dynamic-cluster-management/">[14]</a></sup></p>
+<ol>
+<li>조각의 이름을 <dfn tabindex="0" role="button" aria-describedby="say-cinder-ceph-7">해시</dfn>로 숫자로 바꾸고, 그 숫자로 어느 <strong>묶음</strong>에 들어갈지 정합니다. 이 묶음을 <strong>PG</strong>(Placement Group)라고 합니다.</li>
+<li>CRUSH가 그 PG를 맡을 OSD를 계산합니다. 세 벌을 저장한다면 OSD 세 개가 나옵니다.</li>
+</ol>
+<p>학교에서 학생을 반으로 나누고, 반마다 교실을 정해 주는 것과 같습니다. 왜 중간에 반을 두냐면, 조각 하나하나를 따로 관리하기에는 너무 많기 때문입니다.⁠<sup><a href="https://docs.ceph.com/en/latest/rados/operations/placement-groups/">[15]</a></sup> 교실이 바뀌어도 학생 한 명씩이 아니라 반 단위로 옮기면 되고요.</p>
+<p>CRUSH는 계산할 때 서버 구성도를 함께 봅니다. 어느 디스크가 어느 서버에 있고, 그 서버가 어느 <dfn tabindex="0" role="button" aria-describedby="say-cinder-ceph-8">랙</dfn>에 있는지가 적힌 지도인데요. 그래서 "세 벌을 서로 다른 서버에 둬라", "서로 다른 랙에 둬라" 같은 규칙을 정할 수 있습니다.⁠<sup><a href="https://ceph.com/assets/pdfs/weil-crush-sc06.pdf">[16]</a></sup> 세 벌을 저장해도 모두 같은 서버에 있으면 그 서버와 함께 사라지기 때문입니다.</p>
+<h2>쓸 때는 어떻게 세 벌이 될까?</h2>
+<p>그럼 VM이 데이터를 저장할 때 세 곳에 각각 보내야 할까요? 그렇지 않습니다. 세 OSD 중 첫 번째를 <strong>대표</strong>(primary)로 정해 두고, 대표에게만 보내면 됩니다.⁠<sup><a href="https://docs.ceph.com/en/latest/architecture/scalability-high-availability/">[13]</a></sup></p>
+<img src="/dev-blog/img/cinder-ceph-5.webp" width="1360" height="764" loading="lazy" decoding="async" alt="VM이 대표 OSD 하나에만 쓰고, 대표가 나머지 두 OSD에 복제한 뒤 모두 저장되면 완료를 알려 주는 그림">
+<ol>
+<li>쓰는 쪽이 CRUSH로 계산해서 대표 OSD를 찾고 데이터를 보냅니다.</li>
+<li>대표가 나머지 두 OSD에 똑같이 복제합니다.</li>
+<li>두 곳에서 잘 저장했다는 답이 오면, 그때 대표가 "저장 완료"라고 알려 줍니다.</li>
+</ol>
+<p>여기서 중요한 것은 3번입니다. <u>복제까지 끝난 다음에 완료라고 답하기 때문에, 완료된 데이터는 한 곳이 고장 나도 남아 있습니다.</u> 대신 네트워크를 거쳐 여러 곳에 쓰는 만큼 서버 안의 디스크에 바로 쓰는 것보다 시간이 더 걸릴 수 있습니다. 안전과 속도를 맞바꾼 셈이죠.</p>
+<p>얼마나 걸리는지 Ceph를 만드는 쪽에서 2023년에 재본 결과가 있습니다. 서버 10대에 NVMe SSD 60개를 꽂고 4KB를 하나씩 저장했을 때 평균 0.42밀리초였습니다. 다른 사용자가 아무도 없는 가장 좋은 조건이라고 글에서도 강조하고 있으니, 실제로는 이보다 더 걸린다고 보시면 됩니다. 나와 대표 사이, 대표와 나머지 사이를 모두 왕복해야 끝나기 때문에, 디스크가 아무리 빨라도 네트워크가 느리면 그만큼 저장도 늦어집니다.⁠<sup><a href="https://ceph.io/en/news/blog/2023/reef-freeze-rbd-performance/">[17]</a></sup></p>
+<h2>서버 한 대가 고장 나면?</h2>
+<p>OSD들은 서로 잘 살아 있는지 계속 확인하고, 이웃이 대답하지 않으면 <dfn tabindex="0" role="button" aria-describedby="say-cinder-ceph-9">모니터</dfn>에 알립니다. 그러면 모니터가 지도를 고치고, 지도가 바뀌었으니 계산 결과도 바뀌게 됩니다. 사라진 한 벌을 맡을 새 OSD가 정해지고, 남아 있는 두 벌에서 복사해서 다시 세 벌을 채웁니다.⁠<sup><a href="https://docs.ceph.com/en/latest/architecture/scalability-high-availability/">[13]</a></sup>⁠<sup><a href="https://docs.ceph.com/en/latest/rados/operations/placement-groups/">[15]</a></sup></p>
+<p>사람이 새벽에 일어나서 복사할 필요가 없는 것이죠! 반대로 디스크를 새로 추가했을 때도 일부 PG만 새 디스크로 옮겨 가고 대부분은 원래 자리에 남습니다.⁠<sup><a href="https://docs.ceph.com/en/latest/architecture/dynamic-cluster-management/">[14]</a></sup></p>
+<blockquote class="q-big"><p><strong>그럼 서버를 잠깐 재부팅하기만 해도 복사가 시작되는 걸까요?</strong></p></blockquote>
+<p>바로 시작하지는 않습니다. 기본 설정에서는 10분을 기다려 보고, 그래도 돌아오지 않으면 그때 빠진 것으로 정합니다.⁠<sup><a href="https://docs.ceph.com/en/latest/rados/configuration/mon-osd-interaction/">[18]</a></sup> 금방 돌아올 서버 때문에 몇 TB를 복사하면 낭비겠죠? 기다리는 동안에도 볼륨은 계속 쓸 수 있습니다. 다만 세 벌 중에 한 벌만 남으면, 그마저 잃지 않도록 읽고 쓰기를 멈추게 해 두는 것이 보통입니다.⁠<sup><a href="https://docs.ceph.com/en/latest/rados/operations/pools/">[9]</a></sup></p>
+<p>복사하는 일도 공짜는 아닙니다. 그동안 디스크와 네트워크를 서비스와 나눠 써야 하기 때문입니다. Ceph는 기본으로 양쪽에 같은 몫을 보장하고, 서비스를 먼저 챙기도록 바꿀 수도 있습니다.⁠<sup><a href="https://docs.ceph.com/en/latest/rados/configuration/mclock-config-ref/">[19]</a></sup> 오픈소스컨설팅에서는 서버 3대에 VM과 Ceph를 함께 올리면서 이 설정을 서비스 쪽으로 바꿔 두었다고 합니다.⁠<sup><a href="https://tech.osci.kr/openstack-hci-vmware-alternative-ha-guide/">[20]</a></sup></p>
+<div class="yb-box has-mark"><p class="q-title"><strong>복제는 백업이 아닙니다</strong></p><p>실수로 파일을 지우면 세 벌에서 모두 지워집니다. 복제는 <strong>장비가 고장 났을 때</strong>를 위한 것이고, <strong>사람이 실수했을 때</strong>를 위해서는 백업이 따로 필요합니다. Cinder에도 볼륨을 다른 저장소에 백업하는 <code>cinder-backup</code> 이 따로 있습니다.⁠<sup><a href="https://docs.openstack.org/cinder/latest/install/get-started-block-storage.html">[7]</a></sup></p></div>
+<h2>실제로는 얼마나 크게 쓸까?</h2>
+<p>위치를 계산으로 찾으니 서버를 끝없이 늘려도 될 것 같습니다. 실제로 LINE에서는 2023년 기준으로 서버 2,500대 이상에 OSD 7만 개 이상을 돌리고 있었다고 합니다. 그런데 하나로 묶은 것이 아니라 <strong>30개가 넘는 클러스터</strong>로 나눠서 운영하고 있었습니다.⁠<sup><a href="https://engineering.linecorp.com/ko/blog/about-hyperscale-ceph-project">[21]</a></sup></p>
+<p>하나를 너무 크게 키우면 어떻게 되는지도 같은 글에 나옵니다. OSD를 4,000개쯤까지 늘려 보니, 전체 상태를 모으는 매니저라는 프로그램이 버티지 못하고 자꾸 멈췄다고 합니다. 데이터의 위치는 모두가 나눠서 계산하지만, 매니저는 여러 개를 띄워도 한 번에 하나만 일하기 때문입니다. 그래서 사진과 영상처럼 큰 데이터를 담을 새 저장소는 처음부터 클러스터 10개로 나누고, 앞에서 하나처럼 보이도록 묶었습니다.⁠<sup><a href="https://engineering.linecorp.com/ko/blog/about-hyperscale-ceph-project">[21]</a></sup> 디스크 한 개, 서버 한 대에 모두 담지 않는다는 이야기가 클러스터에서도 똑같이 반복되는 거죠!</p>
+<h2>OpenStack과 Ceph를 함께 쓰면</h2>
+<p>Ceph는 볼륨뿐만 아니라 Glance의 이미지와 Nova의 임시 디스크까지 모두 담을 수 있습니다.⁠<sup><a href="https://docs.ceph.com/en/latest/rbd/rbd-openstack/">[22]</a></sup> 이렇게 한곳에 모으면 좋은 점이 두 가지 있습니다.</p>
+<p>첫 번째는 VM이 빨리 만들어진다는 점입니다. 이미지가 이미 Ceph 안에 있기 때문에 서버로 내려받을 필요 없이, 그 위에 <dfn tabindex="0" role="button" aria-describedby="say-cinder-ceph-10">copy-on-write</dfn> 방식으로 얇은 층만 하나 얹으면 됩니다. 이때 이미지는 raw 형식을 쓰라고 Ceph 문서에서 안내하고 있습니다.⁠<sup><a href="https://docs.ceph.com/en/latest/rbd/rbd-openstack/">[22]</a></sup> 지난 글에서 QCOW2가 하던 일을 이제 Ceph가 대신 해주기 때문에 두 번 할 필요가 없는 거죠.</p>
+<p>두 번째는 디스크가 서버 밖에 있다는 점입니다. VM이 올라간 서버가 고장 나도 데이터는 Ceph에 그대로 있어서, 다른 서버에서 같은 디스크로 VM을 다시 켤 수 있습니다.⁠<sup><a href="https://docs.ceph.com/en/latest/rbd/rbd-openstack/">[22]</a></sup></p>
+<h2>마무리</h2>
+<p>이렇게 Cinder와 Ceph에 대해서 알아봤습니다.</p>
+<ol>
+<li>임시 디스크는 VM과 함께 사라지고, 볼륨은 VM과 따로 남습니다.</li>
+<li>Cinder는 볼륨을 관리하고 연결 정보를 알려 주는 창구이고, 데이터는 저장소와 직접 주고받습니다.</li>
+<li>Ceph는 데이터를 조각내서 여러 벌 저장하고, 위치는 계산으로 찾습니다.</li>
+</ol>
+<p>디스크가 서버 밖으로 나왔으니 이제 VM은 어느 서버에서 켜도 되는 상태가 됐습니다. 그런데 서버가 여러 대이면 또 고민이 생깁니다. 이미 VM이 가득한 서버도 있고 텅 빈 서버도 있을 텐데요.</p>
+<blockquote class="q-big"><p><strong>CPU가 16개인 서버에는 VM을 몇 대까지 올려도 괜찮은 걸까요?</strong></p></blockquote>
+<p>이 이야기는 다음 글 <a href="/dev-blog/nova-scheduling/">VM을 어느 서버에 놓을까</a>에서 이어서 해보도록 하겠습니다.</p>
+<h2>참고한 자료</h2>
+<p>번호가 붙은 문장은 2026년 12월 29일에 아래 자료에서 확인했습니다. 비유와 예시, 말풍선의 용어 풀이는 이해를 돕기 위해 붙인 설명입니다.</p>
+<ol>
+<li><a href="https://docs.openstack.org/arch-design/design-storage/design-storage-concepts.html">OpenStack 문서, Storage concepts</a></li>
+<li><a href="https://docs.openstack.org/cinder/latest/cli/cli-manage-volumes.html">Cinder 문서, Manage volumes</a></li>
+<li><a href="https://docs.openstack.org/cinder/latest/contributor/attach_detach_conventions.html">Cinder 문서, Volume Attach/Detach workflow</a></li>
+<li><a href="https://docs.openstack.org/cinder/latest/admin/volume-multiattach.html">Cinder 문서, Volume multi-attach</a></li>
+<li><a href="https://openstack-in-production.blogspot.com/2017/06/experiences-with-cinder-in-production.html">CERN, Experiences with Cinder in Production (2017)</a> · 기술 블로그</li>
+<li><a href="https://docs.openstack.org/cinder/latest/admin/basic-volume-qos.html">Cinder 문서, Basic volume quality of service</a></li>
+<li><a href="https://docs.openstack.org/cinder/latest/install/get-started-block-storage.html">Cinder 문서, Block Storage service overview</a></li>
+<li><a href="https://docs.ceph.com/en/latest/man/8/rbd/">Ceph 문서, rbd(8)</a></li>
+<li><a href="https://docs.ceph.com/en/latest/rados/operations/pools/">Ceph 문서, Pools</a></li>
+<li><a href="https://docs.ceph.com/en/latest/rbd/">Ceph 문서, Ceph Block Device</a></li>
+<li><a href="https://docs.ceph.com/en/latest/architecture/storage-cluster/">Ceph 문서, The Ceph Storage Cluster</a></li>
+<li><a href="https://docs.ceph.com/en/latest/rados/operations/erasure-code/">Ceph 문서, Erasure Code</a></li>
+<li><a href="https://docs.ceph.com/en/latest/architecture/scalability-high-availability/">Ceph 문서, Scalability and High Availability</a></li>
+<li><a href="https://docs.ceph.com/en/latest/architecture/dynamic-cluster-management/">Ceph 문서, Dynamic Cluster Management</a></li>
+<li><a href="https://docs.ceph.com/en/latest/rados/operations/placement-groups/">Ceph 문서, Placement Groups</a></li>
+<li><a href="https://ceph.com/assets/pdfs/weil-crush-sc06.pdf">S. Weil 외, CRUSH: Controlled, Scalable, Decentralized Placement of Replicated Data, SC 2006</a></li>
+<li><a href="https://ceph.io/en/news/blog/2023/reef-freeze-rbd-performance/">Ceph 블로그, Ceph Reef Freeze Part 1: RBD Performance (2023)</a> · 공식 글</li>
+<li><a href="https://docs.ceph.com/en/latest/rados/configuration/mon-osd-interaction/">Ceph 문서, Configuring Monitor/OSD Interaction</a></li>
+<li><a href="https://docs.ceph.com/en/latest/rados/configuration/mclock-config-ref/">Ceph 문서, mClock Config Reference</a></li>
+<li><a href="https://tech.osci.kr/openstack-hci-vmware-alternative-ha-guide/">오픈소스컨설팅, OpenStack HCI 환경의 HA 구축기 (2026)</a> · 기술 블로그</li>
+<li><a href="https://engineering.linecorp.com/ko/blog/about-hyperscale-ceph-project">LINE, Ceph의 한계를 극복하고 하이퍼 스케일 프로젝트를 구축한 방법 (2023)</a> · 기술 블로그</li>
+<li><a href="https://docs.ceph.com/en/latest/rbd/rbd-openstack/">Ceph 문서, Block Devices and OpenStack</a></li>
+</ol><aside class="says" aria-label="용어 풀이"><p class="say" id="say-cinder-ceph-1"><b>IOPS</b>1초에 읽고 쓰는 횟수입니다. DB처럼 작은 데이터를 자주 읽고 쓰는 프로그램은 용량보다 이 숫자에 민감합니다.</p><p class="say" id="say-cinder-ceph-2"><b>드라이버</b>서로 다른 저장소에 같은 부탁을 할 수 있도록 중간에서 번역해 주는 부품입니다. 프린터마다 드라이버가 따로 있는 것과 같습니다.</p><p class="say" id="say-cinder-ceph-3"><b>오브젝트</b>Ceph가 데이터를 저장하는 가장 작은 덩어리입니다. 이름, 데이터, 간단한 설명이 함께 들어 있습니다.</p><p class="say" id="say-cinder-ceph-4"><b>OSD</b>Object Storage Daemon의 줄임말입니다. 뒤에서 계속 돌면서 디스크 하나를 책임지는 프로그램이라고 보면 됩니다.</p><p class="say" id="say-cinder-ceph-5"><b>이레이저 코딩</b>잃어버린 조각을 계산으로 되살릴 수 있도록 복구용 조각을 만들어 함께 저장하는 방법입니다. 영어로 erasure coding입니다.</p><p class="say" id="say-cinder-ceph-6"><b>CRUSH</b>Controlled Replication Under Scalable Hashing의 줄임말입니다. 조각의 이름과 서버 구성도를 넣으면 저장할 위치가 나오는 계산 방법입니다.</p><p class="say" id="say-cinder-ceph-7"><b>해시</b>어떤 글자를 넣어도 정해진 규칙에 따라 숫자로 바꿔 주는 계산입니다. 같은 글자를 넣으면 항상 같은 숫자가 나옵니다.</p><p class="say" id="say-cinder-ceph-8"><b>랙</b>서버를 층층이 꽂아 두는 철제 선반입니다. 전원이나 스위치를 함께 쓰는 경우가 많아서 한꺼번에 멈출 수 있습니다.</p><p class="say" id="say-cinder-ceph-9"><b>모니터</b>Ceph 안에서 지금 어떤 OSD가 살아 있는지 적힌 지도를 관리하는 프로그램입니다. 화면 모니터와는 다릅니다. 보통 여러 대를 두고 과반수의 의견으로 결정합니다.</p><p class="say" id="say-cinder-ceph-10"><b>copy-on-write</b>읽을 때는 원본을 함께 쓰고, 고치는 순간에만 따로 저장하는 방식입니다. 4편의 투명 필름 이야기입니다.</p></aside></article><nav class="in more" aria-label="이어서 읽을 글"><h2>이어서 읽기</h2><div class="grid two"><a class="card" href="/dev-blog/nova-scheduling/"><span class="pic study"><img class="still" src="/dev-blog/img/m-nova-scheduling.webp" width="1440" height="900" alt=""></span><span class="txt"><small>공부 · 클라우드 기초 11편 · <time datetime="2026-12-29">2026.12.29</time></small><strong>VM을 어느 서버에 놓을까</strong><span>서버 한 대에 VM을 몇 대까지 올릴지, 여러 서버 중 어디에 놓을지 정하는 방법에 대해 정리한 글입니다.</span></span></a><a class="card" href="/dev-blog/vm-disk/"><span class="pic study"><img class="still" src="/dev-blog/img/m-vm-disk.webp" width="1440" height="900" alt=""></span><span class="txt"><small>공부 · 클라우드 기초 9편 · <time datetime="2026-12-29">2026.12.29</time></small><strong>VM의 디스크는 어디에 저장될까</strong><span>VM의 디스크가 되는 파일과 raw, QCOW2 형식에 대해 정리한 글입니다.</span></span></a></div></nav></main>
+<footer><div class="in"><p>황창구리의 기록</p><a href="https://github.com/Hchanghyeon">GitHub</a></div></footer>
+<script>const POSTS = [["/dev-blog/container-runtime/","docker run을 하면 일어나는 일","docker run을 하면 일어나는 일 명령어 한 줄이 dockerd, containerd, shim, runc를 거쳐 프로세스가 되는 과정에 대해 정리한 글입니다. 공부 · 클라우드 기초 15편 클라우드 컨테이너 리눅스 도커는 프로그램 하나가 아니다 1단계: 창구에서 기획사로 2단계: 무대 준비하기 3단계: runc가 무대를 세운다 4단계: runc는 퇴근한다 관리자가 꺼지면 컨테이너도 꺼질까? 설치팀만 바꿀 수도 있다 창구와 기획사를 빼는 경우도 있다 마무리 참고한 자료","/dev-blog/img/m-container-runtime.webp"],["/dev-blog/container-image/","컨테이너 이미지는 왜 가벼울까","컨테이너 이미지는 왜 가벼울까 이미지의 레이어와 overlayfs, 그리고 manifest와 digest에 대해 정리한 글입니다. 공부 · 클라우드 기초 14편 클라우드 컨테이너 리눅스 이미지는 무엇일까? 투명 필름을 겹쳐 보기 고친 내용은 맨 위에 쌓인다 여러 장을 한 장으로 보여 주는 overlayfs vm 디스크와는 무엇이 다를까? 순서만 바꿔도 빌드가 빨라진다 그래도 이미지는 작은 편이 좋다 레이어가 진짜인지는 어떻게 알까? 마무리 참고한 자료","/dev-blog/img/m-container-image.webp"],["/dev-blog/container/","컨테이너와 VM은 무엇이 다를까","컨테이너와 vm은 무엇이 다를까 컨테이너가 가상 컴퓨터가 아니라 프로세스인 이유와, 네임스페이스와 cgroup이 하는 일에 대해 정리한 글입니다. 공부 · 클라우드 기초 13편 클라우드 컨테이너 리눅스 vm에서 아까운 것 찾아보기 아파트와 공유 오피스 보이는 것을 나누기: 네임스페이스 쓰는 양을 정하기: cgroup 그럼 vm보다 무조건 좋은 걸까? 마무리 참고한 자료","/dev-blog/img/m-container.webp"],["/dev-blog/live-migration/","켜진 채로 옮기는 라이브 마이그레이션","켜진 채로 옮기는 라이브 마이그레이션 실행 중인 vm을 끄지 않고 다른 서버로 옮기는 원리에 대해 정리한 글입니다. 공부 · 클라우드 기초 12편 클라우드 가상화 openstack 언제 옮겨야 할까? 무엇을 옮겨야 할까? 멈추지 않고 여러 번 복사하기 끝나지 않는 이사 post-copy: 사람 먼저, 짐은 나중에 디스크는 어떻게 할까? 옮겼는데 왜 접속이 안 끊길까? 옮기는 동안 누가 엿보면 어떻게 될까? 마무리 참고한 자료","/dev-blog/img/m-live-migration.webp"],["/dev-blog/nova-scheduling/","VM을 어느 서버에 놓을까","vm을 어느 서버에 놓을까 서버 한 대에 vm을 몇 대까지 올릴지, 여러 서버 중 어디에 놓을지 정하는 방법에 대해 정리한 글입니다. 공부 · 클라우드 기초 11편 클라우드 openstack cpu는 가진 것보다 더 많이 팔 수 있습니다 메모리는 사정이 다릅니다 placement는 자리를 이렇게 계산합니다 점수: 펼쳐 놓기와 모아 놓기 이 둘은 떨어뜨려 주세요 서버 안에도 좋은 자리가 있습니다 cpu를 혼자 쓰게 해주기 마무리 참고한 자료","/dev-blog/img/m-nova-scheduling.webp"],["/dev-blog/cinder-ceph/","Cinder와 Ceph","cinder와 ceph vm과 따로 살아남는 디스크인 볼륨과, 그 데이터를 여러 서버에 나눠 담는 ceph에 대해 정리한 글입니다. 공부 · 클라우드 기초 10편 클라우드 저장소 openstack 호텔 방의 서랍과 내 캐리어 cinder: 볼륨을 맡은 창구 ceph: 여러 서버의 디스크를 하나처럼 조각은 어디에 있을까? 묻지 않고 계산하기 쓸 때는 어떻게 세 벌이 될까? 서버 한 대가 고장 나면? 실제로는 얼마나 크게 쓸까? openstack과 ceph를 함께 쓰면 마무리 참고한 자료","/dev-blog/img/m-cinder-ceph.webp"],["/dev-blog/vm-disk/","VM의 디스크는 어디에 저장될까","vm의 디스크는 어디에 저장될까 vm의 디스크가 되는 파일과 raw, qcow2 형식에 대해 정리한 글입니다. 공부 · 클라우드 기초 9편 클라우드 가상화 저장소 vm의 디스크는 서버에 있는 파일 raw: 있는 그대로 저장하기 qcow2: 쓴 만큼만 저장하기 번호표는 왜 두 장일까? backing file: 원본 위에 얹기 스냅샷: 되돌아갈 지점 남기기 그럼 raw와 qcow2 중 무엇을 써야 할까? 실제로는 어떻게 쓸까? 마무리 참고한 자료","/dev-blog/img/m-vm-disk.webp"],["/dev-blog/vxlan/","서버를 넘는 가상 네트워크, VLAN과 VXLAN","서버를 넘는 가상 네트워크, vlan과 vxlan 서로 다른 서버에 있는 vm이 어떻게 같은 네트워크에 있을 수 있는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 7편 클라우드 네트워크 openstack 무엇이 문제일까? 첫 번째 방법, vlan: 스티커 붙이기 두 번째 방법, vxlan: 상자에 넣어 보내기 vm 1에서 vm 2까지 따라가 보기 주소록은 어떻게 만들어질까? 상자에도 자리가 필요하다: mtu vlan과 vxlan, 무엇을 써야 할까? 실제로는 어떻게 고를까? line의 이야기 마무리 참고한 자료","/dev-blog/img/m-vxlan.webp"],["/dev-blog/neutron/","Neutron과 가상 네트워크","neutron과 가상 네트워크 네트워크, 서브넷, 포트, 라우터가 무엇이고 vm이 ip를 어떻게 받는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 6편 클라우드 네트워크 openstack 스위치만으로는 왜 부족할까? 네트워크, 서브넷, 포트, 라우터 서브넷의 /24는 무슨 뜻일까? 직접 만들어 보기 vm은 자기 ip를 어떻게 알게 될까? 두 팀이 같은 ip를 써도 괜찮을까? 라우터는 어떻게 만들어질까? 이 일은 누가 하고 있을까? 실제 클라우드에서는 어떻게 쓸까? 마무리 참고한 자료","/dev-blog/img/m-neutron.webp"],["/dev-blog/vm-network/","VM의 랜선은 어디에 꽂혀 있을까","vm의 랜선은 어디에 꽂혀 있을까 tap과 리눅스 브리지, open vswitch로 이어지는 서버 안의 가상 네트워크에 대해 정리한 글입니다. 공부 · 클라우드 기초 5편 클라우드 네트워크 openstack 진짜 컴퓨터라면 어떻게 연결할까? 랜선을 대신하는 tap 스위치를 대신하는 리눅스 브리지 바깥으로는 어떻게 나갈까? 서버가 많아지면? open vswitch openstack에서는 어떻게 연결될까? 직접 확인해보고 싶다면 마무리 참고한 자료","/dev-blog/img/m-vm-network.webp"],["/dev-blog/openstack-vm/","OpenStack에서 VM이 만들어지기까지","openstack에서 vm이 만들어지기까지 명령어 한 줄이 여섯 단계를 거쳐서 vm이 되는 과정을 따라가 보는 글입니다. 공부 · 클라우드 기초 4편 클라우드 openstack 우선 주문서부터 써보기 전체 흐름 먼저 보기 1단계 인증: 토큰 받기 2단계 접수: 바로 응답하기 3단계 서버 선택: 후보 줄이기 4단계 디스크: 원본 함께 쓰기 5단계 네트워크: 포트에 연결하기 6단계 부팅: vm 켜기 실제로는 명령어를 직접 칠까? 만들다가 막혔다면 어디를 봐야 할까? 마무리 참고한 자료","/dev-blog/img/m-openstack-vm.webp"],["/dev-blog/openstack/","클라우드와 OpenStack","클라우드와 openstack 서버 여러 대를 묶어서 vm을 나눠 주는 클라우드의 의미와 openstack을 이루는 서비스에 대해 정리한 글입니다. 공부 · 클라우드 기초 3편 클라우드 openstack 서버가 여러 대면 무슨 일이 생길까? 클라우드란? 어디까지 내가 관리해야 할까? 이미 aws가 있는데 왜 직접 만들까? openstack은 어떤 서비스로 이루어져 있을까? 서비스 안쪽은 어떻게 생겼을까? 서비스는 어느 서버에서 돌까? kvm과는 어떻게 연결될까? 마무리 참고한 자료","/dev-blog/img/m-openstack.webp"],["/dev-blog/kvm-qemu/","KVM과 QEMU","kvm과 qemu kvm과 qemu가 일을 어떻게 나눠서 vm 한 대를 돌리는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 2편 클라우드 가상화 컴퓨터 한 대에는 무엇이 필요할까? kvm 없이 qemu만 쓰면 어떻게 될까? vm은 어떻게 동작할까? 실제로는 어떤 함수를 호출할까? 리눅스가 보기에 vm은 프로세스 하나 메모리 주소는 왜 두 번 찾아야 할까? 장치는 어떻게 빠르게 만들까? virtio 빠르게 만들었는데도 느리다면? 직접 확인해보기 마무리 참고한 자료","/dev-blog/img/m-kvm-qemu.webp"],["/dev-blog/hypervisor/","가상화와 하이퍼바이저","가상화와 하이퍼바이저 서버 한 대를 여러 대처럼 나눠 쓰는 방법과 그 일을 하는 하이퍼바이저의 원리에 대해 정리한 글입니다. 공부 · 클라우드 기초 1편 클라우드 가상화 왜 서버를 나눠 쓸까? 아파트로 생각해보기 좋은 하이퍼바이저의 조건 위험한 순간에만 끼어드는 방법: 트랩 그런데 x86에서는 왜 안 됐을까? 해결 방법 1. 실행하기 전에 고쳐 두기 2. 게스트 os가 직접 부탁하게 하기 3. cpu를 고치기 그래서 얼마나 빨라졌을까? 실제 클라우드는 어떻게 바뀌어 왔을까? type 1과 type 2 마무리 참고한 자료","/dev-blog/img/m-hypervisor.webp"],["/dev-blog/15/","중심 좌표로부터 특정 거리에 속하는 데이터 불러오기","중심 좌표로부터 특정 거리에 속하는 데이터 불러오기 특정 중심 좌표로부터 특정 거리에 속하는 게스트 모집 글 불러오기 개발 pickple 성능개선 mysql 공간 자료형 공간 인덱스 하버사인 백엔드 batchsize 1. 기능 1.1 두 좌표 사이의 거리 구하기 - 피타고라스 공식 1.2 두 좌표 사이의 거리 구하기 - 하버사인 공식 2. 성능 테스트 및 개선 2.1 mysql point 자료형 사용하기 2.2 fetch join을 통한 lazy loading n+1 문제 방지 2.3 batch size 조절을 통한 n+1 문제 방지 2.4 성능 개선 후기 기타","/dev-blog/img/m-15.webp"],["/dev-blog/20s-review/","개발자가 되기 전 나의 10년 회고록","개발자가 되기 전 나의 10년 회고록 19살 때부터 29살까지 개발자가 되기 이전 나의 10년 회고록 회고 회고 성장일기 고등학생 시절 기능 경기 대회 취업 준비 대기업 합격 고졸 황그래 사원 회사 생활 시작 군 휴직, 그리고 복직 개발자가 되고 싶다 퇴사 새로운 시작, 대학으로 다양한 경험 컴퓨터공학부 근로 장학생 과 1등을 하다 전공 튜터링 전공 동아리 회장 한국전자전 졸업 작품 전시 컴퓨터공학부 조교 졸업 취업 준비 프로그래머스 백엔드 데브코스 지원 과정 교육 기간 피어 리뷰 pre팀(6명) new팀(4명) 배운 점 현재의 나 마지막으로","/dev-blog/img/m-20s-review.webp"],["/dev-blog/5/","공연 예매시 발생하는 좌석 동시성 문제 해결하기","공연 예매시 발생하는 좌석 동시성 문제 해결하기 프로그래머스 백엔드 데브코스 프로젝트를 진행하며 겪은 동시성 문제를 해결하는 내용에 대한 글입니다. 개발 트러블 슈팅 1. 문제 2. 왜 이런일이 발생되는 걸까? 3. 해결 방법 3.1 낙관적 락 3.2 비관적 락 3.3 redis를 활용한 분산 락(pub - sub) 4. ngrinder를 활용한 락 종류 별 성능 테스트 4.1 낙관적 락 4.2 비관적 락 4.3 redis를 활용한 분산 락 4.4 락 종류 별 비교 4.5 결론 5. 트러블 슈팅 5.1 트랜잭션 안에 좌석 수를 감소시키는 로직에만 낙관적 락 적용해보기","/dev-blog/img/m-5.webp"],["/dev-blog/4/","서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법","서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법 기본적인 네트워크와 클라이언트에서 서버로 접속이 되지 않을 때 해볼 수 있는 트러블 슈팅 방법을 적은 글입니다. 개발 트러블 슈팅 트러블 슈팅을 위한 배경 지식 기본적인 네트워크 환경 ip가 포함된 네트워크 환경 3way handshake tcpdump 예제 클라이언트에서 정상적으로 서버에 접속되는 경우 클라이언트에서 정상적으로 서버에 접속되지 않는 경우 마지막으로 번외","/dev-blog/img/m-4.webp"]];</script><script src="/dev-blog/app.js"></script><script>mark('post-cinder-ceph')</script></body></html>

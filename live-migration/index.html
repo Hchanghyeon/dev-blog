@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>켜진 채로 옮기는 라이브 마이그레이션 | 황창구리의 기록</title><link rel="canonical" href="https://hchanghyeon.github.io/dev-blog/live-migration/"><link rel="icon" href="/dev-blog/face-s.webp">
+<meta property="og:type" content="article"><meta property="og:site_name" content="황창구리의 기록"><meta property="og:url" content="https://hchanghyeon.github.io/dev-blog/live-migration/"><meta property="og:title" content="켜진 채로 옮기는 라이브 마이그레이션"><meta property="og:description" content="실행 중인 VM을 끄지 않고 다른 서버로 옮기는 원리에 대해 정리한 글입니다."><meta property="og:image" content="https://hchanghyeon.github.io/dev-blog/img/s-live-migration.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="750"><meta name="twitter:card" content="summary_large_image">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="실행 중인 VM을 끄지 않고 다른 서버로 옮기는 원리에 대해 정리한 글입니다.">
+<link rel="stylesheet" href="/dev-blog/site.css"></head>
+<body>
+<header id="top"><div class="bar"><a href="/dev-blog/" aria-label="황창구리의 기록 첫 화면"><img src="/dev-blog/face-s.webp" width="36" height="36" alt=""></a><button type="button" id="open" aria-haspopup="dialog" aria-label="메뉴 열기"><i></i><i></i><i></i></button></div></header>
+<dialog id="menu" aria-label="메뉴"><div class="head"><div class="bar"><span></span><button type="button" id="close" aria-label="메뉴 닫기"><i></i><i></i></button></div>
+<input id="q" type="search" placeholder="글 찾기" aria-label="글 찾기" autocomplete="off"></div>
+<div class="list"><div id="found" aria-live="polite"></div><nav aria-label="글"><section><h2><a href="/dev-blog/dev/" data-v="dev">개발<small>3</small></a></h2><a class="item" href="/dev-blog/15/" data-v="post-15"><img src="/dev-blog/img/m-15.webp" width="72" height="45" loading="lazy" alt=""><span>중심 좌표로부터 특정 거리에 속하는 데이터 불러오기</span></a><a class="item" href="/dev-blog/5/" data-v="post-5"><img src="/dev-blog/img/m-5.webp" width="72" height="45" loading="lazy" alt=""><span>공연 예매시 발생하는 좌석 동시성 문제 해결하기</span></a><a class="item" href="/dev-blog/4/" data-v="post-4"><img src="/dev-blog/img/m-4.webp" width="72" height="45" loading="lazy" alt=""><span>서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법</span></a></section><section><h2><a href="/dev-blog/retro/" data-v="retro">회고<small>1</small></a></h2><a class="item" href="/dev-blog/20s-review/" data-v="post-20s-review"><img src="/dev-blog/img/m-20s-review.webp" width="72" height="45" loading="lazy" alt=""><span>개발자가 되기 전 나의 10년 회고록</span></a></section><section><h2><a href="/dev-blog/study/" data-v="study">공부<small>14</small></a></h2><a class="item" href="/dev-blog/hypervisor/" data-v="post-hypervisor"><img src="/dev-blog/img/m-hypervisor.webp" width="72" height="45" loading="lazy" alt=""><span>가상화와 하이퍼바이저</span></a><a class="item" href="/dev-blog/kvm-qemu/" data-v="post-kvm-qemu"><img src="/dev-blog/img/m-kvm-qemu.webp" width="72" height="45" loading="lazy" alt=""><span>KVM과 QEMU</span></a><a class="item" href="/dev-blog/openstack/" data-v="post-openstack"><img src="/dev-blog/img/m-openstack.webp" width="72" height="45" loading="lazy" alt=""><span>클라우드와 OpenStack</span></a><a class="rest" href="/dev-blog/study/">공부 글 14개 모두 보기</a></section></nav></div>
+<p class="links"><a href="/dev-blog/all/" data-v="all">글 전체</a><a href="/dev-blog/about/" data-v="about">소개</a><a href="https://github.com/Hchanghyeon">GitHub</a></p></dialog>
+<main><header class="top post study"><div class="in"><div><p><a href="/dev-blog/study/">공부 · 클라우드 기초 12편</a></p><h1>켜진 채로 옮기는 라이브 마이그레이션</h1><p>2026.12.29</p><p class="made">AI와 함께 공식 문서와 국내외 기술 블로그 같은 레퍼런스를 바탕으로 정리한 글입니다.</p></div><img class="still" src="/dev-blog/img/m-live-migration.webp" width="1440" height="900" alt=""></div></header><article class="yb-prose in has-say"><p><a href="/dev-blog/nova-scheduling/">지난 글</a>에서는 VM을 어느 서버에 놓을지 정하는 방법을 알아봤습니다. 그런데 자리를 잘 정해 놓아도 언젠가는 옮겨야 할 일이 생깁니다. <strong>그럼 켜져 있는 VM을 끄지 않고 다른 서버로 옮길 수는 없는 걸까요?</strong></p>
+<p>답부터 말씀드리면 가능합니다! 이것을 <strong>라이브 <dfn tabindex="0" role="button" aria-describedby="say-live-migration-1">마이그레이션</dfn></strong>(live migration)이라고 하는데요. 접속해 있는 사용자는 VM이 다른 서버로 옮겨 갔다는 것을 거의 느끼지 못합니다. 이번 글에서는 어떻게 이런 일이 가능한지 알아보도록 하겠습니다.</p>
+<h2>언제 옮겨야 할까?</h2>
+<p>가장 흔한 이유는 서버 점검입니다. 메모리를 교체하거나 <dfn tabindex="0" role="button" aria-describedby="say-live-migration-2">커널</dfn>을 업데이트하려면 서버를 꺼야 하는데, 그 위에서 VM 30대가 돌고 있다면 그냥 끌 수는 없겠죠? 그래서 VM을 먼저 다른 서버로 옮겨 놓고, 비워진 서버를 점검하게 됩니다. 한 서버에만 VM이 몰렸을 때 나눠 주는 용도로도 사용합니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/admin/configuring-migrations.html">[1]</a></sup></p>
+<p>구글 클라우드의 이야기가 좋은 예입니다. 2014년 4월에 Heartbleed라는 큰 보안 문제가 알려지면서 전 세계가 급하게 서버를 고쳐야 했는데요. 구글은 VM을 옮겨 가면서 서버를 고쳤기 때문에 사용자의 VM을 재부팅하지 않아도 됐다고 합니다. 처음에 생각했던 점검 말고도, 네트워크 카드가 됐다 안 됐다 하는 서버나 배터리가 과열된 곳 옆의 서버에서 VM을 미리 빼내는 데에도 쓰게 됐고요.⁠<sup><a href="https://cloudplatform.googleblog.com/2015/03/Google-Compute-Engine-uses-Live-Migration-technology-to-service-infrastructure-without-application-downtime.html">[2]</a></sup> 고장 난 뒤에 살리는 것이 아니라 고장 나기 전에 피하는 도구가 된 거죠!</p>
+<p>옮기는 방법은 두 가지가 있습니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/admin/configuring-migrations.html">[1]</a></sup></p>
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th></th>
+<th>콜드 마이그레이션</th>
+<th>라이브 마이그레이션</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>방법</td>
+<td>끄고, 옮기고, 다시 켬</td>
+<td>켜진 채로 옮김</td>
+</tr>
+<tr>
+<td>안에서 돌던 프로그램</td>
+<td>끊김</td>
+<td>계속 돌아감</td>
+</tr>
+<tr>
+<td>난이도</td>
+<td>단순함</td>
+<td>신경 쓸 것이 많음</td>
+</tr>
+</tbody>
+</table></div>
+<p>OpenStack에서는 아래의 명령어로 실행합니다. 공식 문서에 있는 명령어에서 이름만 바꾼 모양입니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/admin/live-migration-usage.html">[3]</a></sup></p>
+<figure class="yb-code is-term"><figcaption><span><i class="badge" style="--line:#9DA0A8;--fill:#393B40" aria-hidden="true" data-t=">"></i>터미널</span><button type="button">복사</button></figcaption><pre tabindex="0"><code><span class="l">openstack server migrate my-vm \</span><span class="l">  <span class="f">--live-migration</span> \</span><span class="l">  <span class="f">--host</span> HostC</span></code></pre></figure>
+<h2>무엇을 옮겨야 할까?</h2>
+<p>VM도 컴퓨터이기 때문에 옮겨야 할 것을 하나씩 나눠보면 아래와 같습니다.</p>
+<img src="/dev-blog/img/live-migration-1.webp" width="1360" height="1086" loading="lazy" decoding="async" alt="서버 A의 VM에서 메모리와 CPU 상태는 서버 B로 옮겨 가고, 디스크는 공유 저장소에 그대로 있어서 두 서버가 함께 보는 그림">
+<ul>
+<li><strong>디스크</strong>: 크기가 가장 큽니다. 그런데 <a href="/dev-blog/cinder-ceph/">Ceph와 같은 저장소</a>가 서버 밖에 있다면 옮길 필요가 없습니다. 두 서버가 같은 디스크를 볼 수 있기 때문입니다.</li>
+<li><strong>메모리</strong>: 몇 GB에서 몇십 GB까지 되고, 지금 이 순간에도 내용이 계속 바뀌고 있습니다.</li>
+<li><strong>CPU 상태</strong>: 지금 어떤 명령을 실행하고 있었는지에 대한 기록입니다. 크기가 아주 작습니다.</li>
+</ul>
+<p>디스크를 이미 밖으로 빼놨다면 남은 어려운 문제는 메모리입니다. <u>라이브 마이그레이션은 결국 계속 바뀌고 있는 메모리를 어떻게 옮기느냐의 문제입니다.</u></p>
+<blockquote class="q-big"><p><strong>그냥 잠깐 멈춰 놓고 한 번에 복사하면 안 되는 걸까요?</strong></p></blockquote>
+<p>메모리가 16GB이고 네트워크가 1초에 1GB를 보낼 수 있다고 가정해보겠습니다. 그럼 16초 동안 멈춰 있어야 합니다. 웹 서버가 16초 동안 대답이 없다면 사용자는 장애라고 생각하겠죠? 메모리가 클수록 멈추는 시간도 길어지고요.⁠<sup><a href="https://www.usenix.org/legacy/events/nsdi05/tech/full_papers/clark/clark.pdf">[4]</a></sup></p>
+<h2>멈추지 않고 여러 번 복사하기</h2>
+<p>이삿짐을 옮기는데 그 집에서 계속 살아야 한다고 가정해보겠습니다. 우선 짐을 한 번 쭉 옮깁니다. 그런데 옮기는 동안에도 생활을 했으니 새로 생기거나 바뀐 물건이 있을 텐데요. 그럼 <strong>그동안 바뀐 것만</strong> 다시 옮깁니다. 이번에는 짐이 적어서 금방 끝나고, 그 짧은 시간 동안 바뀐 것은 더 적습니다. 이것을 반복하다가 가방 하나 정도만 남으면, 그때 잠깐 멈추고 가방을 들고 이사를 끝내는 것이죠!</p>
+<p>이 방법을 <strong>pre-copy</strong>라고 합니다. VM을 넘기기 <strong>전에</strong> 미리 복사한다는 뜻입니다.</p>
+<img src="/dev-blog/img/live-migration-2.webp" width="1360" height="766" loading="lazy" decoding="async" alt="첫 바퀴에는 메모리 전체를, 다음 바퀴부터는 그 사이에 바뀐 부분만 복사해서 보낼 양이 점점 줄어들고, 마지막에 잠깐 멈추고 나머지를 보내는 그림">
+<p>메모리는 <dfn tabindex="0" role="button" aria-describedby="say-live-migration-3">페이지</dfn>라는 작은 조각으로 나눠서 관리합니다. 그리고 복사한 뒤에 내용이 바뀐 페이지를 <strong>더티 페이지</strong>(dirty page)라고 합니다. 더러워졌다는 뜻이 아니라, 보내 둔 것과 달라졌으니 다시 보내야 한다는 표시라고 보시면 됩니다.</p>
+<p><strong>동작 방식</strong>⁠<sup><a href="https://www.usenix.org/legacy/events/nsdi05/tech/full_papers/clark/clark.pdf">[4]</a></sup></p>
+<ol>
+<li><strong>자리 잡기</strong>: 옮겨 갈 서버에 자원이 있는지 확인하고 같은 크기의 자리를 만들어 둡니다.</li>
+<li><strong>첫 바퀴</strong>: 메모리의 모든 페이지를 보냅니다. VM은 원래 서버에서 계속 돌고 있습니다.</li>
+<li><strong>다음 바퀴</strong>: 앞 바퀴 동안 바뀐 페이지만 다시 보냅니다. 이것을 여러 번 반복합니다.</li>
+<li><strong>잠깐 멈추기</strong>: 남은 양이 충분히 적어지면 VM을 멈추고, 남은 페이지와 CPU 상태를 보냅니다.</li>
+<li><strong>이어서 실행</strong>: 새 서버에서 VM을 켭니다. VM은 멈췄던 바로 다음 명령부터 이어서 실행합니다.</li>
+</ol>
+<p>실제로 얼마나 줄어드는지 숫자로 보겠습니다. 메모리 16GB, 전송 속도는 1초에 1GB, VM이 1초에 0.2GB씩 고친다고 가정했습니다. (설명을 위해 단순하게 정한 숫자입니다.)</p>
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>바퀴</th>
+<th>보낼 양</th>
+<th>걸리는 시간</th>
+<th>그동안 바뀐 양</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>16GB</td>
+<td>16초</td>
+<td>3.2GB</td>
+</tr>
+<tr>
+<td>2</td>
+<td>3.2GB</td>
+<td>3.2초</td>
+<td>0.64GB</td>
+</tr>
+<tr>
+<td>3</td>
+<td>0.64GB</td>
+<td>0.64초</td>
+<td>약 0.13GB</td>
+</tr>
+<tr>
+<td>4</td>
+<td>약 0.13GB</td>
+<td>약 0.13초</td>
+<td>약 0.03GB</td>
+</tr>
+<tr>
+<td>멈춤</td>
+<td>약 0.03GB</td>
+<td><strong>약 0.03초</strong></td>
+<td>없음</td>
+</tr>
+</tbody>
+</table></div>
+<p>그냥 멈추고 복사하면 16초였던 것이 0.03초로 줄었습니다! <u>전체 시간은 조금 더 걸리지만, 멈춰 있는 시간은 아주 짧아집니다.</u> 이 방법을 정리한 2005년 논문에서는 서비스가 멈춘 시간이 가장 짧은 경우 60밀리초였다고 합니다.⁠<sup><a href="https://www.usenix.org/legacy/events/nsdi05/tech/full_papers/clark/clark.pdf">[4]</a></sup> <dfn tabindex="0" role="button" aria-describedby="say-live-migration-4">밀리초</dfn>로 이야기할 정도면 게임을 하고 있어도 살짝 끊긴 정도로 느껴지는 거죠.</p>
+<blockquote class="q-big"><p><strong>그런데 어느 페이지가 바뀌었는지는 어떻게 아는 걸까요?</strong></p></blockquote>
+<p><a href="/dev-blog/kvm-qemu/">KVM</a>이 알려 줍니다. KVM에는 "지난번에 물어본 뒤로 바뀐 페이지를 알려 줘"라고 요청할 수 있는 기능이 있습니다. 답은 페이지마다 한 칸씩 있는 <dfn tabindex="0" role="button" aria-describedby="say-live-migration-5">체크리스트</dfn>로 돌아오고, 칸은 다음 확인을 위해 다시 비워 둡니다.⁠<sup><a href="https://docs.kernel.org/virt/kvm/api.html">[5]</a></sup> QEMU는 이 체크리스트를 보고 다시 보낼 페이지를 고르게 됩니다.</p>
+<p>앞에서 이야기한 구글 클라우드도 지금 이 방식으로 VM을 옮기는데요. 완전히 멈춘 순간을 blackout(정전), 그 앞뒤를 brownout(전압이 떨어져 전등이 어두워진 상태)이라고 부릅니다. 정전은 보통 1초보다 훨씬 짧습니다.⁠<sup><a href="https://docs.cloud.google.com/compute/docs/instances/live-migration-process">[6]</a></sup> 여기서 알아 두면 좋은 점은 정전이 아닐 때도 전등이 어두워진다는 것입니다. 메모리를 복사하는 동안에는 CPU, 메모리, 디스크, 네트워크가 조금씩 느려질 수 있습니다.⁠<sup><a href="https://docs.cloud.google.com/compute/docs/instances/live-migration-process">[6]</a></sup></p>
+<h2>끝나지 않는 이사</h2>
+<p>그런데 이 방법이 항상 잘되는 것은 아닙니다. 위의 표에서 VM이 1초에 0.2GB가 아니라 1.5GB씩 고친다면 어떻게 될까요? 1초에 1GB씩 보내고 있는데 1.5GB씩 새로 쌓이니, <u>아무리 반복해도 보낼 양이 줄어들지 않습니다.</u> 짐을 옮기는 속도보다 물건을 사들이는 속도가 더 빠른 상황인 거죠.</p>
+<p>DB처럼 메모리를 계속 고치는 VM에서 이런 일이 생길 수 있습니다. 이럴 때 사용하는 방법은 아래와 같습니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/admin/configuring-migrations.html">[1]</a></sup></p>
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>방법</th>
+<th>어떻게?</th>
+<th>주의할 점</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>멈추는 시간 늘리기</td>
+<td>조금 더 많이 남았을 때 멈춤</td>
+<td>멈춤이 길어짐</td>
+</tr>
+<tr>
+<td>자동 수렴 (auto-converge)</td>
+<td>VM의 CPU를 일부러 느리게 해서 덜 고치게 함</td>
+<td>옮기는 동안 느려지고, 성공을 보장하지는 않음</td>
+</tr>
+<tr>
+<td>post-copy</td>
+<td>먼저 넘기고 메모리는 나중에 가져옴</td>
+<td>도중에 네트워크가 끊기면 VM이 다시 부팅됨</td>
+</tr>
+</tbody>
+</table></div>
+<p>Nova는 첫 번째 방법을 기본으로 사용합니다. 처음에는 50밀리초 정도만 멈추려고 하다가, 잘 줄어들지 않으면 목표를 조금씩 늘려서 기본 설정에서는 500밀리초까지 올립니다. 나머지 두 방법은 기본으로 꺼져 있습니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/admin/configuring-migrations.html">[1]</a></sup></p>
+<p>너무 오래 걸리면 포기하기도 하는데요. 기본 제한 시간은 메모리 1GB마다 800초이고, 이 시간이 지나면 이동을 취소합니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/admin/configuring-migrations.html">[1]</a></sup>⁠<sup><a href="https://docs.openstack.org/nova/latest/configuration/config.html">[7]</a></sup> 취소되어도 VM은 원래 서버에서 그대로 돌고 있으니 걱정하지 않아도 됩니다. pre-copy에서는 마지막에 넘기기 전까지 원본이 계속 살아 있기 때문입니다.</p>
+<h3>post-copy: 사람 먼저, 짐은 나중에</h3>
+<p>세 번째 방법인 <strong>post-copy</strong>는 순서를 뒤집은 것입니다. 사람이 먼저 새집으로 가서 살기 시작하고, 필요한 물건이 없으면 그때그때 옛집에서 가져오는 방식인데요.</p>
+<img src="/dev-blog/img/live-migration-3.webp" width="1360" height="882" loading="lazy" decoding="async" alt="VM이 서버 B에서 먼저 실행되고, 없는 페이지에 접근하면 서버 A에 요청해서 받아 오는 그림">
+<ol>
+<li>CPU 상태처럼 꼭 필요한 것만 보내고, 새 서버에서 VM을 먼저 켭니다.</li>
+<li>VM이 아직 도착하지 않은 페이지를 건드리면 그 순간 잠깐 멈추고, 원래 서버에 요청해서 받아 옵니다.</li>
+<li>요청이 없을 때도 나머지 페이지를 계속 보냅니다.⁠<sup><a href="https://www.qemu.org/docs/master/devel/migration/postcopy.html">[8]</a></sup></li>
+</ol>
+<p>이제 VM이 새 서버에서만 메모리를 고치기 때문에 옛 서버에 남은 페이지는 줄어들기만 하고, 반드시 끝이 있습니다. 대신 위험이 하나 있습니다. <u>메모리가 두 서버에 나뉘어 있는 동안 어느 한쪽이라도 고장 나면 돌고 있던 VM을 잃게 됩니다.</u>⁠<sup><a href="https://www.qemu.org/docs/master/devel/migration/postcopy.html">[8]</a></sup> pre-copy처럼 돌아갈 온전한 원본이 없는 거죠. 그래서 pre-copy로 시작했다가 정해진 시간 안에 끝나지 않을 때만 post-copy로 바꾸는 식으로 함께 쓸 수 있습니다.⁠<sup><a href="https://www.qemu.org/docs/master/devel/migration/postcopy.html">[8]</a></sup></p>
+<blockquote class="q-big"><p><strong>그럼 자동 수렴과 post-copy 중에 무엇이 더 나을까요?</strong></p></blockquote>
+<p>libvirt와 QEMU를 개발하는 Daniel Berrangé가 2016년에 일부러 메모리를 쉬지 않고 고치는 VM을 만들어서 비교해봤습니다. post-copy는 네트워크가 아주 느린 경우를 빼면 항상 이동을 끝냈고, VM이 크게 느려진 시간도 몇 초뿐이었습니다. 자동 수렴도 대부분 성공했지만 VM이 몇 분 동안 계속 느렸고, 1Gbps 네트워크에서는 5분이 지나도 끝나지 않았습니다.⁠<sup><a href="https://www.berrange.com/posts/2016/05/12/analysis-of-techniques-for-ensuring-migration-completion-with-kvm/">[9]</a></sup> Nova도 두 가지를 모두 켜 두면 post-copy를 먼저 씁니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/configuration/config.html">[7]</a></sup></p>
+<p>네트워크가 끊겼을 때의 이야기도 조금 달라졌습니다. 2016년의 이 글에는 복구할 방법이 없다고 적혀 있지만, 지금의 QEMU에는 이동을 멈춰 두었다가 네트워크가 돌아오면 관리자가 이어서 옮길 수 있는 기능이 있습니다.⁠<sup><a href="https://www.qemu.org/docs/master/devel/migration/postcopy.html">[8]</a></sup> 다만 Nova 문서는 여전히 VM을 재부팅해야 한다고 안내하고 있으니, OpenStack에서는 이 위험까지 생각하고 켤지 정해야 합니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/configuration/config.html">[7]</a></sup></p>
+<h2>디스크는 어떻게 할까?</h2>
+<p>지금까지는 디스크가 서버 밖에 있다고 생각하고 이야기했습니다. <a href="/dev-blog/vm-disk/">9편</a>에서 본 것처럼 디스크가 서버 안의 파일이라면 디스크도 함께 옮겨야 합니다.</p>
+<img src="/dev-blog/img/live-migration-4.webp" width="1360" height="1004" loading="lazy" decoding="async" alt="공유 저장소를 쓰면 메모리만 옮기면 되고, 디스크가 서버 안에 있으면 디스크까지 모두 네트워크로 복사해야 하는 비교 그림">
+<p>Nova에서는 디스크에 따라 아래와 같이 구분합니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/admin/configuring-migrations.html">[1]</a></sup></p>
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>방식</th>
+<th>디스크가 있는 곳</th>
+<th>디스크 복사</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>공유 저장소</td>
+<td>두 서버가 함께 보는 저장소 (<dfn tabindex="0" role="button" aria-describedby="say-live-migration-6">NFS</dfn>, Ceph 등)</td>
+<td>안 함</td>
+</tr>
+<tr>
+<td>볼륨</td>
+<td>Cinder 볼륨</td>
+<td>안 함</td>
+</tr>
+<tr>
+<td>블록 마이그레이션</td>
+<td>서버 안의 디스크</td>
+<td>전부 복사</td>
+</tr>
+</tbody>
+</table></div>
+<p>메모리 16GB만 보내면 되는 것과 디스크 100GB까지 보내야 하는 것은 차이가 크겠죠? 블록 마이그레이션은 시간도 더 걸리고 네트워크도 많이 사용합니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/admin/configuring-migrations.html">[1]</a></sup> 지난 글들에서 디스크를 서버 밖으로 빼놓은 것이 여기서도 도움이 되는 것이죠!</p>
+<h2>옮겼는데 왜 접속이 안 끊길까?</h2>
+<p>VM의 메모리에는 지금 연결된 접속 정보까지 모두 들어 있습니다. 메모리를 그대로 옮겼으니 접속 정보도 함께 따라오게 되고, VM의 IP 주소도 그대로입니다.⁠<sup><a href="https://www.usenix.org/legacy/events/nsdi05/tech/full_papers/clark/clark.pdf">[4]</a></sup></p>
+<p>다만 네트워크는 VM이 어디로 갔는지 알아야 합니다. 그래서 앞에서 이야기한 논문에서는 옮긴 뒤에 "이 IP는 이제 여기에 있습니다"라는 <dfn tabindex="0" role="button" aria-describedby="say-live-migration-7">ARP</dfn> 응답을 먼저 보내서 새 위치를 알렸습니다.⁠<sup><a href="https://www.usenix.org/legacy/events/nsdi05/tech/full_papers/clark/clark.pdf">[4]</a></sup> 이사한 뒤에 우체국에 새 주소를 신고하는 것과 같은 거죠. <a href="/dev-blog/vxlan/">VXLAN</a>에서 알아본 것처럼 VM이 보는 네트워크와 실제 서버의 위치가 나뉘어 있어서, 서버가 바뀌어도 VM은 같은 네트워크에 있다고 느끼게 됩니다.</p>
+<p>반대로 말하면 네트워크가 받쳐 주지 않으면 옮기고 싶어도 옮길 수 없습니다. VXLAN 글에서 LINE이 VM의 IP를 하나하나 스위치에 알려 주는 방법을 골랐다고 했었죠? 그 전까지는 서버를 꽂은 <dfn tabindex="0" role="button" aria-describedby="say-live-migration-8">랙</dfn>마다 네트워크가 따로 나뉘어 있어서 다른 랙으로는 라이브 마이그레이션을 할 수 없었습니다. 구조를 바꾼 덕분에 얻은 장점 중 하나가 바로 랙 사이의 라이브 마이그레이션이었다고 합니다.⁠<sup><a href="https://engineering.linecorp.com/ko/blog/openstack-summit-vancouver-2018-recap-2-2">[10]</a></sup></p>
+<div class="yb-box has-mark"><p class="q-title"><strong>옮겨 갈 서버의 CPU도 확인해야 합니다</strong></p><p>실행 중인 프로그램은 처음에 확인한 CPU의 기능을 그대로 쓰고 있습니다. 그런데 새 서버의 CPU에 그 기능이 없다면 문제가 되기 때문에 그런 서버로는 옮길 수 없습니다. 세대가 다른 서버를 섞어서 쓴다면 VM에게 보여 줄 CPU를 <strong>가장 오래된 서버</strong>에 맞춰 두는 방법이 있습니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/admin/cpu-models.html">[11]</a></sup></p></div>
+<h2>옮기는 동안 누가 엿보면 어떻게 될까?</h2>
+<p>VM의 메모리에는 비밀번호나 암호 키도 그대로 들어 있습니다. 그런데 이 메모리를 통째로 네트워크로 보내는 것이니, 중간에서 엿볼 수 있다면 VM을 통째로 훔쳐 가는 것과 같겠죠? Nova의 기본 설정은 암호화를 하지 않습니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/configuration/config.html">[7]</a></sup> 그래서 문서에서는 QEMU가 직접 <dfn tabindex="0" role="button" aria-describedby="say-live-migration-9">TLS</dfn>로 암호화해서 보내는 기능을 켜라고 강하게 권하고 있습니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/admin/configuring-migrations.html">[1]</a></sup>⁠<sup><a href="https://docs.openstack.org/nova/latest/admin/secure-live-migration-with-qemu-native-tls.html">[12]</a></sup></p>
+<p>공짜는 아닙니다. VM 수만 대를 운영하는 LY(라인야후)에서 2026년에 이 기능을 시험한 글을 보면, 메모리를 보내는 속도가 평균 78.9% 떨어졌습니다. 암호화를 CPU 코어 하나가 도맡아 하기 때문으로 추측하고 있는데요. 메모리가 100GiB인 큰 VM에서는 암호화 라이브러리의 버그 때문에 VM이 아예 죽어 버리는 일도 있어서, 고친 버전을 적용한 뒤에야 성공했다고 합니다.⁠<sup><a href="https://techblog.lycorp.co.jp/ja/20261014b">[13]</a></sup> 앞에서 본 것처럼 보내는 속도가 느려지면 이사가 끝나지 않을 수도 있으니, 안전하게 옮기려면 네트워크와 CPU의 여유도 함께 계산해야 합니다.</p>
+<h2>마무리</h2>
+<p>이렇게 라이브 마이그레이션에 대해서 알아봤습니다. 이번 묶음의 네 편을 간단하게 정리하면 아래와 같습니다.</p>
+<ol>
+<li><a href="/dev-blog/vm-disk/">VM의 디스크</a>: 기본은 서버의 파일이고, QCOW2는 바뀐 부분만 저장합니다.</li>
+<li><a href="/dev-blog/cinder-ceph/">Cinder와 Ceph</a>: 잃어버리면 안 되는 데이터는 볼륨에 두고, 여러 서버에 여러 벌 저장합니다.</li>
+<li><a href="/dev-blog/nova-scheduling/">VM을 놓을 자리</a>: 자원을 계산하고, 목적에 맞게 펼치거나 모읍니다.</li>
+<li>이번 글: 바뀐 메모리만 반복해서 복사하다가 아주 잠깐 멈추고 넘깁니다.</li>
+</ol>
+<p>여기까지 오면서 VM을 만들고, 연결하고, 저장하고, 옮기는 것까지 모두 살펴봤습니다. 그런데 잘 생각해보면 VM 안에는 항상 운영체제가 통째로 들어 있습니다. 작은 웹 서버 하나를 돌리고 싶을 뿐인데 말이죠.</p>
+<blockquote class="q-big"><p><strong>그런데 프로그램 하나 돌리자고 운영체제까지 통째로 켜야 하는 걸까요?</strong></p></blockquote>
+<p>이 이야기는 다음 글 <a href="/dev-blog/container/">컨테이너와 VM은 무엇이 다를까</a>에서 이어서 해보도록 하겠습니다.</p>
+<h2>참고한 자료</h2>
+<p>번호가 붙은 문장은 2026년 12월 29일에 아래 자료에서 확인했습니다. 비유와 예시, 말풍선의 용어 풀이는 이해를 돕기 위해 붙인 설명입니다.</p>
+<ol>
+<li><a href="https://docs.openstack.org/nova/latest/admin/configuring-migrations.html">Nova 문서, Configure live migrations</a></li>
+<li><a href="https://cloudplatform.googleblog.com/2015/03/Google-Compute-Engine-uses-Live-Migration-technology-to-service-infrastructure-without-application-downtime.html">Google Cloud, Google Compute Engine uses Live Migration technology to service infrastructure without application downtime (2015)</a> · 공식 글</li>
+<li><a href="https://docs.openstack.org/nova/latest/admin/live-migration-usage.html">Nova 문서, Live-migrate instances</a></li>
+<li><a href="https://www.usenix.org/legacy/events/nsdi05/tech/full_papers/clark/clark.pdf">C. Clark 외, Live Migration of Virtual Machines, NSDI 2005</a></li>
+<li><a href="https://docs.kernel.org/virt/kvm/api.html">Linux 커널 문서, KVM API</a></li>
+<li><a href="https://docs.cloud.google.com/compute/docs/instances/live-migration-process">Google Cloud 문서, Live migration process during maintenance events</a></li>
+<li><a href="https://docs.openstack.org/nova/latest/configuration/config.html">Nova 문서, Configuration Options (scheduler.max_attempts)</a></li>
+<li><a href="https://www.qemu.org/docs/master/devel/migration/postcopy.html">QEMU 문서, Postcopy</a></li>
+<li><a href="https://www.berrange.com/posts/2016/05/12/analysis-of-techniques-for-ensuring-migration-completion-with-kvm/">Daniel P. Berrangé, Analysis of techniques for ensuring migration completion with KVM (2016)</a> · 기술 블로그</li>
+<li><a href="https://engineering.linecorp.com/ko/blog/openstack-summit-vancouver-2018-recap-2-2">LINE, OpenStack Summit Vancouver 2018 참관 후기(하) (2018)</a> · 기술 블로그</li>
+<li><a href="https://docs.openstack.org/nova/latest/admin/cpu-models.html">Nova 문서, CPU models</a></li>
+<li><a href="https://docs.openstack.org/nova/latest/admin/secure-live-migration-with-qemu-native-tls.html">Nova 문서, Secure live migration with QEMU-native TLS</a></li>
+<li><a href="https://techblog.lycorp.co.jp/ja/20261014b">LY, プライベートクラウドにおけるVM Live Migrationの通信暗号化の実装と検証 (2026, 일본어)</a> · 기술 블로그</li>
+</ol><aside class="says" aria-label="용어 풀이"><p class="say" id="say-live-migration-1"><b>마이그레이션</b>옮긴다는 뜻입니다. 데이터나 프로그램을 다른 환경으로 이사시킬 때 두루 쓰는 말입니다.</p><p class="say" id="say-live-migration-2"><b>커널</b>운영체제의 핵심 부분입니다. KVM도 리눅스 커널 안에 들어 있습니다. 새 버전을 적용하려면 보통 재부팅이 필요합니다.</p><p class="say" id="say-live-migration-3"><b>페이지</b>메모리를 관리하는 기본 단위입니다. x86에서는 보통 4KB 크기의 조각입니다.</p><p class="say" id="say-live-migration-4"><b>밀리초</b>1,000분의 1초입니다. 60밀리초는 0.06초로, 눈을 한 번 깜빡이는 것보다도 짧은 시간입니다.</p><p class="say" id="say-live-migration-5"><b>체크리스트</b>실제로는 0과 1을 늘어놓은 비트맵입니다. 페이지 하나에 1비트를 쓰고, 바뀐 페이지 자리에는 1을 적습니다.</p><p class="say" id="say-live-migration-6"><b>NFS</b>다른 서버의 폴더를 네트워크로 연결해서 내 폴더처럼 쓰는 방법입니다. 집에 있는 NAS의 공유 폴더와 비슷합니다.</p><p class="say" id="say-live-migration-7"><b>ARP</b>같은 네트워크 안에서 "이 IP를 가진 장치가 누구인지"를 확인할 때 쓰는 약속입니다. 답을 보내는 쪽이 자기 MAC 주소를 알려 줍니다.</p><p class="say" id="say-live-migration-8"><b>랙</b>서버를 층층이 꽂아 두는 철제 선반입니다. 랙마다 스위치를 두고 그 단위로 네트워크를 나누는 경우가 많습니다.</p><p class="say" id="say-live-migration-9"><b>TLS</b>주고받는 내용을 암호화하고 상대방이 진짜인지 확인하는 방법입니다. 웹사이트 주소의 https가 이것을 사용합니다.</p></aside></article><nav class="in more" aria-label="이어서 읽을 글"><h2>이어서 읽기</h2><div class="grid two"><a class="card" href="/dev-blog/container/"><span class="pic study"><img class="still" src="/dev-blog/img/m-container.webp" width="1440" height="900" alt=""></span><span class="txt"><small>공부 · 클라우드 기초 13편 · <time datetime="2026-12-29">2026.12.29</time></small><strong>컨테이너와 VM은 무엇이 다를까</strong><span>컨테이너가 가상 컴퓨터가 아니라 프로세스인 이유와, 네임스페이스와 cgroup이 하는 일에 대해 정리한 글입니다.</span></span></a><a class="card" href="/dev-blog/nova-scheduling/"><span class="pic study"><img class="still" src="/dev-blog/img/m-nova-scheduling.webp" width="1440" height="900" alt=""></span><span class="txt"><small>공부 · 클라우드 기초 11편 · <time datetime="2026-12-29">2026.12.29</time></small><strong>VM을 어느 서버에 놓을까</strong><span>서버 한 대에 VM을 몇 대까지 올릴지, 여러 서버 중 어디에 놓을지 정하는 방법에 대해 정리한 글입니다.</span></span></a></div></nav></main>
+<footer><div class="in"><p>황창구리의 기록</p><a href="https://github.com/Hchanghyeon">GitHub</a></div></footer>
+<script>const POSTS = [["/dev-blog/container-runtime/","docker run을 하면 일어나는 일","docker run을 하면 일어나는 일 명령어 한 줄이 dockerd, containerd, shim, runc를 거쳐 프로세스가 되는 과정에 대해 정리한 글입니다. 공부 · 클라우드 기초 15편 클라우드 컨테이너 리눅스 도커는 프로그램 하나가 아니다 1단계: 창구에서 기획사로 2단계: 무대 준비하기 3단계: runc가 무대를 세운다 4단계: runc는 퇴근한다 관리자가 꺼지면 컨테이너도 꺼질까? 설치팀만 바꿀 수도 있다 창구와 기획사를 빼는 경우도 있다 마무리 참고한 자료","/dev-blog/img/m-container-runtime.webp"],["/dev-blog/container-image/","컨테이너 이미지는 왜 가벼울까","컨테이너 이미지는 왜 가벼울까 이미지의 레이어와 overlayfs, 그리고 manifest와 digest에 대해 정리한 글입니다. 공부 · 클라우드 기초 14편 클라우드 컨테이너 리눅스 이미지는 무엇일까? 투명 필름을 겹쳐 보기 고친 내용은 맨 위에 쌓인다 여러 장을 한 장으로 보여 주는 overlayfs vm 디스크와는 무엇이 다를까? 순서만 바꿔도 빌드가 빨라진다 그래도 이미지는 작은 편이 좋다 레이어가 진짜인지는 어떻게 알까? 마무리 참고한 자료","/dev-blog/img/m-container-image.webp"],["/dev-blog/container/","컨테이너와 VM은 무엇이 다를까","컨테이너와 vm은 무엇이 다를까 컨테이너가 가상 컴퓨터가 아니라 프로세스인 이유와, 네임스페이스와 cgroup이 하는 일에 대해 정리한 글입니다. 공부 · 클라우드 기초 13편 클라우드 컨테이너 리눅스 vm에서 아까운 것 찾아보기 아파트와 공유 오피스 보이는 것을 나누기: 네임스페이스 쓰는 양을 정하기: cgroup 그럼 vm보다 무조건 좋은 걸까? 마무리 참고한 자료","/dev-blog/img/m-container.webp"],["/dev-blog/live-migration/","켜진 채로 옮기는 라이브 마이그레이션","켜진 채로 옮기는 라이브 마이그레이션 실행 중인 vm을 끄지 않고 다른 서버로 옮기는 원리에 대해 정리한 글입니다. 공부 · 클라우드 기초 12편 클라우드 가상화 openstack 언제 옮겨야 할까? 무엇을 옮겨야 할까? 멈추지 않고 여러 번 복사하기 끝나지 않는 이사 post-copy: 사람 먼저, 짐은 나중에 디스크는 어떻게 할까? 옮겼는데 왜 접속이 안 끊길까? 옮기는 동안 누가 엿보면 어떻게 될까? 마무리 참고한 자료","/dev-blog/img/m-live-migration.webp"],["/dev-blog/nova-scheduling/","VM을 어느 서버에 놓을까","vm을 어느 서버에 놓을까 서버 한 대에 vm을 몇 대까지 올릴지, 여러 서버 중 어디에 놓을지 정하는 방법에 대해 정리한 글입니다. 공부 · 클라우드 기초 11편 클라우드 openstack cpu는 가진 것보다 더 많이 팔 수 있습니다 메모리는 사정이 다릅니다 placement는 자리를 이렇게 계산합니다 점수: 펼쳐 놓기와 모아 놓기 이 둘은 떨어뜨려 주세요 서버 안에도 좋은 자리가 있습니다 cpu를 혼자 쓰게 해주기 마무리 참고한 자료","/dev-blog/img/m-nova-scheduling.webp"],["/dev-blog/cinder-ceph/","Cinder와 Ceph","cinder와 ceph vm과 따로 살아남는 디스크인 볼륨과, 그 데이터를 여러 서버에 나눠 담는 ceph에 대해 정리한 글입니다. 공부 · 클라우드 기초 10편 클라우드 저장소 openstack 호텔 방의 서랍과 내 캐리어 cinder: 볼륨을 맡은 창구 ceph: 여러 서버의 디스크를 하나처럼 조각은 어디에 있을까? 묻지 않고 계산하기 쓸 때는 어떻게 세 벌이 될까? 서버 한 대가 고장 나면? 실제로는 얼마나 크게 쓸까? openstack과 ceph를 함께 쓰면 마무리 참고한 자료","/dev-blog/img/m-cinder-ceph.webp"],["/dev-blog/vm-disk/","VM의 디스크는 어디에 저장될까","vm의 디스크는 어디에 저장될까 vm의 디스크가 되는 파일과 raw, qcow2 형식에 대해 정리한 글입니다. 공부 · 클라우드 기초 9편 클라우드 가상화 저장소 vm의 디스크는 서버에 있는 파일 raw: 있는 그대로 저장하기 qcow2: 쓴 만큼만 저장하기 번호표는 왜 두 장일까? backing file: 원본 위에 얹기 스냅샷: 되돌아갈 지점 남기기 그럼 raw와 qcow2 중 무엇을 써야 할까? 실제로는 어떻게 쓸까? 마무리 참고한 자료","/dev-blog/img/m-vm-disk.webp"],["/dev-blog/vxlan/","서버를 넘는 가상 네트워크, VLAN과 VXLAN","서버를 넘는 가상 네트워크, vlan과 vxlan 서로 다른 서버에 있는 vm이 어떻게 같은 네트워크에 있을 수 있는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 7편 클라우드 네트워크 openstack 무엇이 문제일까? 첫 번째 방법, vlan: 스티커 붙이기 두 번째 방법, vxlan: 상자에 넣어 보내기 vm 1에서 vm 2까지 따라가 보기 주소록은 어떻게 만들어질까? 상자에도 자리가 필요하다: mtu vlan과 vxlan, 무엇을 써야 할까? 실제로는 어떻게 고를까? line의 이야기 마무리 참고한 자료","/dev-blog/img/m-vxlan.webp"],["/dev-blog/neutron/","Neutron과 가상 네트워크","neutron과 가상 네트워크 네트워크, 서브넷, 포트, 라우터가 무엇이고 vm이 ip를 어떻게 받는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 6편 클라우드 네트워크 openstack 스위치만으로는 왜 부족할까? 네트워크, 서브넷, 포트, 라우터 서브넷의 /24는 무슨 뜻일까? 직접 만들어 보기 vm은 자기 ip를 어떻게 알게 될까? 두 팀이 같은 ip를 써도 괜찮을까? 라우터는 어떻게 만들어질까? 이 일은 누가 하고 있을까? 실제 클라우드에서는 어떻게 쓸까? 마무리 참고한 자료","/dev-blog/img/m-neutron.webp"],["/dev-blog/vm-network/","VM의 랜선은 어디에 꽂혀 있을까","vm의 랜선은 어디에 꽂혀 있을까 tap과 리눅스 브리지, open vswitch로 이어지는 서버 안의 가상 네트워크에 대해 정리한 글입니다. 공부 · 클라우드 기초 5편 클라우드 네트워크 openstack 진짜 컴퓨터라면 어떻게 연결할까? 랜선을 대신하는 tap 스위치를 대신하는 리눅스 브리지 바깥으로는 어떻게 나갈까? 서버가 많아지면? open vswitch openstack에서는 어떻게 연결될까? 직접 확인해보고 싶다면 마무리 참고한 자료","/dev-blog/img/m-vm-network.webp"],["/dev-blog/openstack-vm/","OpenStack에서 VM이 만들어지기까지","openstack에서 vm이 만들어지기까지 명령어 한 줄이 여섯 단계를 거쳐서 vm이 되는 과정을 따라가 보는 글입니다. 공부 · 클라우드 기초 4편 클라우드 openstack 우선 주문서부터 써보기 전체 흐름 먼저 보기 1단계 인증: 토큰 받기 2단계 접수: 바로 응답하기 3단계 서버 선택: 후보 줄이기 4단계 디스크: 원본 함께 쓰기 5단계 네트워크: 포트에 연결하기 6단계 부팅: vm 켜기 실제로는 명령어를 직접 칠까? 만들다가 막혔다면 어디를 봐야 할까? 마무리 참고한 자료","/dev-blog/img/m-openstack-vm.webp"],["/dev-blog/openstack/","클라우드와 OpenStack","클라우드와 openstack 서버 여러 대를 묶어서 vm을 나눠 주는 클라우드의 의미와 openstack을 이루는 서비스에 대해 정리한 글입니다. 공부 · 클라우드 기초 3편 클라우드 openstack 서버가 여러 대면 무슨 일이 생길까? 클라우드란? 어디까지 내가 관리해야 할까? 이미 aws가 있는데 왜 직접 만들까? openstack은 어떤 서비스로 이루어져 있을까? 서비스 안쪽은 어떻게 생겼을까? 서비스는 어느 서버에서 돌까? kvm과는 어떻게 연결될까? 마무리 참고한 자료","/dev-blog/img/m-openstack.webp"],["/dev-blog/kvm-qemu/","KVM과 QEMU","kvm과 qemu kvm과 qemu가 일을 어떻게 나눠서 vm 한 대를 돌리는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 2편 클라우드 가상화 컴퓨터 한 대에는 무엇이 필요할까? kvm 없이 qemu만 쓰면 어떻게 될까? vm은 어떻게 동작할까? 실제로는 어떤 함수를 호출할까? 리눅스가 보기에 vm은 프로세스 하나 메모리 주소는 왜 두 번 찾아야 할까? 장치는 어떻게 빠르게 만들까? virtio 빠르게 만들었는데도 느리다면? 직접 확인해보기 마무리 참고한 자료","/dev-blog/img/m-kvm-qemu.webp"],["/dev-blog/hypervisor/","가상화와 하이퍼바이저","가상화와 하이퍼바이저 서버 한 대를 여러 대처럼 나눠 쓰는 방법과 그 일을 하는 하이퍼바이저의 원리에 대해 정리한 글입니다. 공부 · 클라우드 기초 1편 클라우드 가상화 왜 서버를 나눠 쓸까? 아파트로 생각해보기 좋은 하이퍼바이저의 조건 위험한 순간에만 끼어드는 방법: 트랩 그런데 x86에서는 왜 안 됐을까? 해결 방법 1. 실행하기 전에 고쳐 두기 2. 게스트 os가 직접 부탁하게 하기 3. cpu를 고치기 그래서 얼마나 빨라졌을까? 실제 클라우드는 어떻게 바뀌어 왔을까? type 1과 type 2 마무리 참고한 자료","/dev-blog/img/m-hypervisor.webp"],["/dev-blog/15/","중심 좌표로부터 특정 거리에 속하는 데이터 불러오기","중심 좌표로부터 특정 거리에 속하는 데이터 불러오기 특정 중심 좌표로부터 특정 거리에 속하는 게스트 모집 글 불러오기 개발 pickple 성능개선 mysql 공간 자료형 공간 인덱스 하버사인 백엔드 batchsize 1. 기능 1.1 두 좌표 사이의 거리 구하기 - 피타고라스 공식 1.2 두 좌표 사이의 거리 구하기 - 하버사인 공식 2. 성능 테스트 및 개선 2.1 mysql point 자료형 사용하기 2.2 fetch join을 통한 lazy loading n+1 문제 방지 2.3 batch size 조절을 통한 n+1 문제 방지 2.4 성능 개선 후기 기타","/dev-blog/img/m-15.webp"],["/dev-blog/20s-review/","개발자가 되기 전 나의 10년 회고록","개발자가 되기 전 나의 10년 회고록 19살 때부터 29살까지 개발자가 되기 이전 나의 10년 회고록 회고 회고 성장일기 고등학생 시절 기능 경기 대회 취업 준비 대기업 합격 고졸 황그래 사원 회사 생활 시작 군 휴직, 그리고 복직 개발자가 되고 싶다 퇴사 새로운 시작, 대학으로 다양한 경험 컴퓨터공학부 근로 장학생 과 1등을 하다 전공 튜터링 전공 동아리 회장 한국전자전 졸업 작품 전시 컴퓨터공학부 조교 졸업 취업 준비 프로그래머스 백엔드 데브코스 지원 과정 교육 기간 피어 리뷰 pre팀(6명) new팀(4명) 배운 점 현재의 나 마지막으로","/dev-blog/img/m-20s-review.webp"],["/dev-blog/5/","공연 예매시 발생하는 좌석 동시성 문제 해결하기","공연 예매시 발생하는 좌석 동시성 문제 해결하기 프로그래머스 백엔드 데브코스 프로젝트를 진행하며 겪은 동시성 문제를 해결하는 내용에 대한 글입니다. 개발 트러블 슈팅 1. 문제 2. 왜 이런일이 발생되는 걸까? 3. 해결 방법 3.1 낙관적 락 3.2 비관적 락 3.3 redis를 활용한 분산 락(pub - sub) 4. ngrinder를 활용한 락 종류 별 성능 테스트 4.1 낙관적 락 4.2 비관적 락 4.3 redis를 활용한 분산 락 4.4 락 종류 별 비교 4.5 결론 5. 트러블 슈팅 5.1 트랜잭션 안에 좌석 수를 감소시키는 로직에만 낙관적 락 적용해보기","/dev-blog/img/m-5.webp"],["/dev-blog/4/","서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법","서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법 기본적인 네트워크와 클라이언트에서 서버로 접속이 되지 않을 때 해볼 수 있는 트러블 슈팅 방법을 적은 글입니다. 개발 트러블 슈팅 트러블 슈팅을 위한 배경 지식 기본적인 네트워크 환경 ip가 포함된 네트워크 환경 3way handshake tcpdump 예제 클라이언트에서 정상적으로 서버에 접속되는 경우 클라이언트에서 정상적으로 서버에 접속되지 않는 경우 마지막으로 번외","/dev-blog/img/m-4.webp"]];</script><script src="/dev-blog/app.js"></script><script>mark('post-live-migration')</script></body></html>

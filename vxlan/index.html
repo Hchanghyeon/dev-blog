@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>서버를 넘는 가상 네트워크, VLAN과 VXLAN | 황창구리의 기록</title><link rel="canonical" href="https://hchanghyeon.github.io/dev-blog/vxlan/"><link rel="icon" href="/dev-blog/face-s.webp">
+<meta property="og:type" content="article"><meta property="og:site_name" content="황창구리의 기록"><meta property="og:url" content="https://hchanghyeon.github.io/dev-blog/vxlan/"><meta property="og:title" content="서버를 넘는 가상 네트워크, VLAN과 VXLAN"><meta property="og:description" content="서로 다른 서버에 있는 VM이 어떻게 같은 네트워크에 있을 수 있는지에 대해 정리한 글입니다."><meta property="og:image" content="https://hchanghyeon.github.io/dev-blog/img/s-vxlan.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="750"><meta name="twitter:card" content="summary_large_image">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="서로 다른 서버에 있는 VM이 어떻게 같은 네트워크에 있을 수 있는지에 대해 정리한 글입니다.">
+<link rel="stylesheet" href="/dev-blog/site.css"></head>
+<body>
+<header id="top"><div class="bar"><a href="/dev-blog/" aria-label="황창구리의 기록 첫 화면"><img src="/dev-blog/face-s.webp" width="36" height="36" alt=""></a><button type="button" id="open" aria-haspopup="dialog" aria-label="메뉴 열기"><i></i><i></i><i></i></button></div></header>
+<dialog id="menu" aria-label="메뉴"><div class="head"><div class="bar"><span></span><button type="button" id="close" aria-label="메뉴 닫기"><i></i><i></i></button></div>
+<input id="q" type="search" placeholder="글 찾기" aria-label="글 찾기" autocomplete="off"></div>
+<div class="list"><div id="found" aria-live="polite"></div><nav aria-label="글"><section><h2><a href="/dev-blog/dev/" data-v="dev">개발<small>3</small></a></h2><a class="item" href="/dev-blog/15/" data-v="post-15"><img src="/dev-blog/img/m-15.webp" width="72" height="45" loading="lazy" alt=""><span>중심 좌표로부터 특정 거리에 속하는 데이터 불러오기</span></a><a class="item" href="/dev-blog/5/" data-v="post-5"><img src="/dev-blog/img/m-5.webp" width="72" height="45" loading="lazy" alt=""><span>공연 예매시 발생하는 좌석 동시성 문제 해결하기</span></a><a class="item" href="/dev-blog/4/" data-v="post-4"><img src="/dev-blog/img/m-4.webp" width="72" height="45" loading="lazy" alt=""><span>서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법</span></a></section><section><h2><a href="/dev-blog/retro/" data-v="retro">회고<small>1</small></a></h2><a class="item" href="/dev-blog/20s-review/" data-v="post-20s-review"><img src="/dev-blog/img/m-20s-review.webp" width="72" height="45" loading="lazy" alt=""><span>개발자가 되기 전 나의 10년 회고록</span></a></section><section><h2><a href="/dev-blog/study/" data-v="study">공부<small>14</small></a></h2><a class="item" href="/dev-blog/hypervisor/" data-v="post-hypervisor"><img src="/dev-blog/img/m-hypervisor.webp" width="72" height="45" loading="lazy" alt=""><span>가상화와 하이퍼바이저</span></a><a class="item" href="/dev-blog/kvm-qemu/" data-v="post-kvm-qemu"><img src="/dev-blog/img/m-kvm-qemu.webp" width="72" height="45" loading="lazy" alt=""><span>KVM과 QEMU</span></a><a class="item" href="/dev-blog/openstack/" data-v="post-openstack"><img src="/dev-blog/img/m-openstack.webp" width="72" height="45" loading="lazy" alt=""><span>클라우드와 OpenStack</span></a><a class="rest" href="/dev-blog/study/">공부 글 14개 모두 보기</a></section></nav></div>
+<p class="links"><a href="/dev-blog/all/" data-v="all">글 전체</a><a href="/dev-blog/about/" data-v="about">소개</a><a href="https://github.com/Hchanghyeon">GitHub</a></p></dialog>
+<main><header class="top post study"><div class="in"><div><p><a href="/dev-blog/study/">공부 · 클라우드 기초 7편</a></p><h1>서버를 넘는 가상 네트워크, VLAN과 VXLAN</h1><p>2026.12.29</p><p class="made">AI와 함께 공식 문서와 국내외 기술 블로그 같은 레퍼런스를 바탕으로 정리한 글입니다.</p></div><img class="still" src="/dev-blog/img/m-vxlan.webp" width="1440" height="900" alt=""></div></header><article class="yb-prose in has-say"><p><a href="/dev-blog/neutron/">지난 글</a>에서는 Neutron이 네트워크를 나누고 VM에게 IP를 정해 주는 과정을 알아봤습니다. 그런데 마지막에 질문이 하나 남아 있었는데요. <strong>서로 다른 서버에 있는 VM이 어떻게 같은 네트워크에 있을 수 있을까요?</strong> 이번 글에서는 서버와 서버 사이에서 어떤 일이 일어나는지에 대해서 이야기해보고자 합니다.</p>
+<h2>무엇이 문제일까?</h2>
+<p>상황을 먼저 정리해보겠습니다. 서버 1과 서버 2가 있고, A 팀과 B 팀의 VM이 두 서버에 나뉘어 있습니다. 서버마다 <code>br-int</code> 라는 가상 스위치가 있지만 그 사이에는 진짜 랜선과 진짜 스위치가 있습니다.</p>
+<p>A 팀의 VM 1이 서버 2에 있는 VM 2에게 데이터를 보내면 이 데이터는 서버 밖으로 나가게 됩니다. 여기서 두 가지 문제가 생깁니다.</p>
+<ol>
+<li>서버 2에 도착했을 때 <strong>이 데이터가 A 팀의 것인지 B 팀의 것인지</strong> 알 수 있어야 합니다. 지난 글에서 두 팀이 같은 IP를 써도 된다고 했으니 IP만 봐서는 구분할 수 없습니다.</li>
+<li>중간에 있는 진짜 스위치는 <strong>VM이 있다는 사실조차 모릅니다</strong>.</li>
+</ol>
+<blockquote class="q-big"><p><strong>그럼 데이터에 어느 팀의 것인지 표시를 해두면 되지 않을까요?</strong></p></blockquote>
+<p>맞습니다! VLAN과 VXLAN은 모두 여기에서 출발하는데요. 표시하는 방법이 서로 다를 뿐입니다.</p>
+<h2>첫 번째 방법, VLAN: 스티커 붙이기</h2>
+<p><strong>VLAN</strong>은 데이터에 번호 스티커를 하나 붙이는 방법입니다. A 팀은 10번, B 팀은 20번처럼 정해 두고, 스위치는 같은 번호끼리만 통신하게 해줍니다. <u>스위치 한 대를 마치 여러 대인 것처럼 나눠 쓰는 것이죠.</u>⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/intro-basic-networking.html">[1]</a></sup></p>
+<img src="/dev-blog/img/vxlan-1.webp" width="1360" height="808" loading="lazy" decoding="async" alt="서버 1과 서버 2 사이의 스위치를 10번 스티커와 20번 스티커가 붙은 데이터가 같은 선으로 지나가는 그림">
+<p>위 그림처럼 서버와 스위치를 잇는 선은 하나인데 여러 팀의 데이터가 섞여서 지나갑니다. 그래도 스티커가 붙어 있으니 도착한 쪽에서 나눌 수 있습니다. 이렇게 여러 번호가 함께 지나가는 연결을 <dfn tabindex="0" role="button" aria-describedby="say-vxlan-1">트렁크</dfn>라고 합니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/intro-basic-networking.html">[1]</a></sup></p>
+<p>간단하고 빠른 방법이라 지금도 많이 쓰입니다. 하지만 클라우드처럼 규모가 커지면 아쉬운 점이 생기는데요.</p>
+<ul>
+<li><strong>번호가 부족합니다.</strong> 쓸 수 있는 번호는 1번부터 4094번까지입니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/intro-basic-networking.html">[1]</a></sup> 회사 하나라면 넉넉하지만, 고객이 수천 명이고 한 명이 네트워크를 여러 개씩 만드는 클라우드라면 금방 모자라게 됩니다.</li>
+<li><strong>진짜 스위치도 설정해야 합니다.</strong> 스티커를 진짜 스위치가 읽어야 하니 장비에도 번호를 등록해 줘야 합니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/intro-os-networking.html">[2]</a></sup> 사용자가 네트워크를 만들 때마다 장비를 만져야 한다면 곤란하겠죠.</li>
+<li><strong>스위치가 외울 것이 많아집니다.</strong> 서버 한 대에 VM이 수백 대까지 있을 수 있는데, 스위치는 그 MAC 주소를 모두 표에 적어야 합니다.⁠<sup><a href="https://www.rfc-editor.org/rfc/rfc7348.txt">[3]</a></sup></li>
+</ul>
+<h2>두 번째 방법, VXLAN: 상자에 넣어 보내기</h2>
+<p>그래서 나온 것이 <strong>VXLAN</strong>입니다. 이번에는 스티커를 붙이는 대신 데이터를 통째로 상자에 넣어서 보냅니다.</p>
+<p>회사에서 지점으로 서류를 보낸다고 생각해볼까요? 서류 봉투에는 "영업팀 김 대리에게"라고 적혀 있습니다. 택배 회사는 김 대리가 누구인지 모릅니다. 그래서 봉투를 택배 상자에 넣고, 상자에는 <strong>지점의 주소</strong>를 적습니다. 상자가 지점에 도착하면 지점 직원이 상자를 뜯고 봉투를 김 대리에게 전해 줍니다.</p>
+<img src="/dev-blog/img/vxlan-2.webp" width="1360" height="748" loading="lazy" decoding="async" alt="서버의 IP, UDP, VNI 101로 이루어진 포장 뒤에 VM이 보낸 프레임이 그대로 들어 있는 그림">
+<p>VXLAN도 똑같습니다.</p>
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>택배라면</th>
+<th>VXLAN에서는</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>봉투</td>
+<td>VM이 보낸 <dfn tabindex="0" role="button" aria-describedby="say-vxlan-2">프레임</dfn> 그대로</td>
+</tr>
+<tr>
+<td>상자에 적은 주소</td>
+<td>상대 <strong>서버</strong>의 IP</td>
+</tr>
+<tr>
+<td>상자에 적은 팀 번호</td>
+<td><strong>VNI</strong>: 어느 가상 네트워크인지</td>
+</tr>
+<tr>
+<td>상자를 싸고 뜯는 직원</td>
+<td><strong>VTEP</strong>: 서버에 있는 가상 스위치가 맡음</td>
+</tr>
+</tbody>
+</table></div>
+<p><u>가운데 있는 진짜 네트워크는 서버에서 서버로 가는 평범한 데이터라고 생각하고 나르기만 하면 됩니다.</u> VM이 몇 대인지, 어느 팀의 것인지 몰라도 되는 거죠! 이렇게 다른 것을 감싸서 보내는 것을 <dfn tabindex="0" role="button" aria-describedby="say-vxlan-3">캡슐화</dfn>라고 하고, 상자가 지나가는 길을 <strong>터널</strong>이라고 부릅니다.</p>
+<p>번호도 넉넉해졌습니다. VLAN의 번호는 12비트인데 VNI는 24비트라서 약 1,600만 개의 네트워크를 만들 수 있습니다.⁠<sup><a href="https://www.rfc-editor.org/rfc/rfc7348.txt">[3]</a></sup></p>
+<h2>VM 1에서 VM 2까지 따라가 보기</h2>
+<p>이제 실제로 데이터가 가는 길을 따라가 보도록 하겠습니다. 서버 1의 IP는 <code>192.168.0.11</code>, 서버 2의 IP는 <code>192.168.0.12</code>, A 팀의 VNI는 101이라고 가정해보겠습니다.</p>
+<img src="/dev-blog/img/vxlan-3.webp" width="1360" height="1208" loading="lazy" decoding="async" alt="서버 1의 VM 1에서 나온 데이터가 br-int와 br-tun을 거쳐 상자에 담기고, 실제 네트워크를 지나 서버 2의 br-tun에서 풀려 VM 2에 도착하는 그림">
+<p><strong>동작 방식</strong></p>
+<ol>
+<li><strong>VM 1이 평소처럼 보냅니다.</strong> VM 2가 바로 옆에 있다고 생각하고 보냅니다. VXLAN이 있는지도 모릅니다.</li>
+<li><strong>서버 1이 주소록을 찾습니다.</strong> "VNI 101의 VM 2는 서버 <code>192.168.0.12</code> 에 있다"는 것을 확인합니다.</li>
+<li><strong>상자에 넣습니다.</strong> 겉에 VNI 101과 서버 2의 IP를 적어서 내보냅니다.</li>
+<li><strong>진짜 네트워크가 나릅니다.</strong> 서버 1에서 서버 2로 가는 데이터일 뿐입니다.</li>
+<li><strong>서버 2가 상자를 뜯습니다.</strong> VNI를 확인하고 안에 있던 프레임을 VM 2에게 넘겨줍니다.</li>
+</ol>
+<p>VM 2도 자기가 받은 데이터가 상자에 담겨 왔다는 것을 전혀 알 수 없습니다.⁠<sup><a href="https://www.rfc-editor.org/rfc/rfc7348.txt">[3]</a></sup> <u>그래서 두 VM은 다른 서버에 있어도 같은 스위치에 꽂혀 있는 것처럼 느끼게 됩니다.</u> 이것이 처음 질문의 답인 것이죠!</p>
+<p>OpenStack을 OVS로 구성했다면 이 일을 <code>br-tun</code> 이라는 브리지가 맡습니다. 지난번에 <code>br-int</code> 에서는 서버 안에서만 쓰는 번호표로 팀을 나눈다고 했었는데요. 데이터가 서버 밖으로 나갈 때 그 번호표를 VNI로 바꾸고, 들어올 때 다시 번호표로 바꾸게 됩니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/deploy-ovs-selfservice.html">[4]</a></sup></p>
+<p>이렇게 진짜 네트워크 위에 덧그린 가상 네트워크를 <dfn tabindex="0" role="button" aria-describedby="say-vxlan-4">오버레이</dfn> 네트워크라고 합니다. 자주 나오는 말이니 알아두시면 좋습니다.</p>
+<h2>주소록은 어떻게 만들어질까?</h2>
+<p>위의 2번에서 자연스럽게 넘어갔지만 궁금한 부분이 하나 있습니다.</p>
+<blockquote class="q-big"><p><strong>서버 1은 VM 2가 서버 2에 있다는 것을 어떻게 알고 있을까요?</strong></p></blockquote>
+<p>방법은 두 가지입니다.</p>
+<img src="/dev-blog/img/vxlan-4.webp" width="1360" height="920" loading="lazy" decoding="async" alt="왼쪽은 서버 1이 나머지 서버 모두에게 물어보는 그림, 오른쪽은 Neutron이 각 서버에 주소록을 미리 나눠 주는 그림">
+<ul>
+<li><strong>물어보면서 배우기</strong>: 모르는 상대라면 같은 가상 네트워크에 속한 서버 모두에게 보내고, 답장이 오면 그때 적어 둡니다. 다섯 번째 글에서 본 스위치가 배우는 방법과 똑같습니다. 이때 <dfn tabindex="0" role="button" aria-describedby="say-vxlan-5">멀티캐스트</dfn>를 사용합니다.⁠<sup><a href="https://www.rfc-editor.org/rfc/rfc7348.txt">[3]</a></sup></li>
+<li><strong>미리 나눠 주기</strong>: Neutron은 어떤 VM이 어느 서버에 있는지 이미 알고 있습니다. 그래서 각 서버에 주소록을 미리 넣어 줄 수 있는데요. 이 기능을 <strong>L2 population</strong>이라고 합니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/deploy-ovs-selfservice.html">[4]</a></sup></li>
+</ul>
+<p>서버가 몇 대뿐이라면 첫 번째도 괜찮습니다. 하지만 서버가 많아지면 물어보는 데이터만으로도 부담이 되기 때문에, 문서에 있는 예시 구성에서는 두 번째 방법을 켜 두고 있습니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/deploy-ovs-selfservice.html">[4]</a></sup></p>
+<p>얼마나 부담이 되는 걸까요? 멀티캐스트를 쓸 수 없는 곳에서는 보내는 서버가 같은 데이터를 상대 서버 수만큼 복사해서 하나씩 보내야 합니다. 네트워크 엔지니어 Vincent Bernat은 이 방법이 열몇 대일 때는 괜찮지만, 수천 대가 되면 감당하기 어려울 수 있다고 이야기합니다.⁠<sup><a href="https://vincent.bernat.ch/en/blog/2017-vxlan-linux">[5]</a></sup></p>
+<p>L2 population은 새 직원에게 연락처를 나눠 주는 것과 비슷하게 움직입니다. VM의 포트가 켜지면 Neutron이 "이 IP와 MAC은 서버 2에 있습니다"라고 모든 서버의 L2 에이전트에게 알립니다. 만약 그 VM이 서버 2에 처음 생긴 A 팀의 VM이라면, 서버 2에는 A 팀 네트워크의 주소록을 통째로 건네줍니다.⁠<sup><a href="https://assafmuller.com/2014/02/23/ml2-address-population/">[6]</a></sup> 처음 온 사람에게는 전체 연락처를, 원래 있던 사람에게는 추가된 한 줄만 알려 주는 거죠.</p>
+<h2>상자에도 자리가 필요하다: MTU</h2>
+<p>택배 상자에 넣으면 부피가 조금 커지겠죠? VXLAN도 마찬가지입니다. 그런데 네트워크에는 한 번에 보낼 수 있는 크기가 정해져 있습니다. 이것을 <strong>MTU</strong>라고 하고 보통 1500바이트입니다.</p>
+<img src="/dev-blog/img/vxlan-5.webp" width="1360" height="702" loading="lazy" decoding="async" alt="1500바이트 칸에 VM의 데이터 1450바이트와 포장 50바이트가 나란히 들어간 그림">
+<p><u>상자를 싸는 데 50바이트가 들어가니 VM은 1450바이트까지만 채워야 합니다.</u> 50바이트는 바깥 IP <dfn tabindex="0" role="button" aria-describedby="say-vxlan-6">헤더</dfn> 20, <dfn tabindex="0" role="button" aria-describedby="say-vxlan-7">UDP</dfn> 헤더 8, VXLAN 헤더 8, 그리고 원래 프레임의 이더넷 헤더 14를 더한 값입니다. (서버끼리 IPv4로 통신할 때의 이야기이고, IPv6라면 20바이트가 더 필요합니다.) 그래서 Neutron은 VXLAN 네트워크의 MTU를 자동으로 줄여서 VM에게 알려 줍니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/config-mtu.html">[7]</a></sup> 공식 문서의 예시에서도 네트워크를 만들면 결과에 <code>mtu</code> 가 <code>1450</code> 으로 찍혀 나옵니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/deploy-ovs-selfservice.html">[4]</a></sup></p>
+<blockquote class="q-big"><p><strong>VM도 1500바이트를 그대로 쓰게 할 수는 없을까요?</strong></p></blockquote>
+<p>VM의 데이터를 줄이는 대신 진짜 네트워크의 칸을 키우면 됩니다. 서버끼리 잇는 네트워크의 MTU를 9000으로 올리면 VM은 8950까지 쓸 수 있습니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/config-mtu.html">[7]</a></sup> VXLAN 표준에서도 커진 상자가 들어갈 수 있게 진짜 네트워크의 MTU를 맞춰 두라고 권하고 있습니다.⁠<sup><a href="https://www.rfc-editor.org/rfc/rfc7348.txt">[3]</a></sup></p>
+<p>만약 이 값이 맞지 않으면 어떻게 될까요? 작은 데이터는 잘 지나가는데 큰 데이터만 사라지는 이상한 상황이 생길 수 있습니다. 크기를 넘겨 중간에서 쪼개진 상자는 받는 쪽이 말없이 버려도 된다고 정해져 있기 때문인데요.⁠<sup><a href="https://www.rfc-editor.org/rfc/rfc7348.txt">[3]</a></sup> <code>ping</code> 은 되는데 파일만 보내면 멈춘다면 MTU를 의심해보시면 좋을 것 같습니다.</p>
+<p>쪼개지 말라고 표시한 데이터도 있습니다. 이런 데이터가 너무 크면 원래는 중간에 있는 장비가 "너무 커서 못 지나갑니다"라고 보낸 쪽에 알려 주게 되어 있습니다. 보낸 쪽이 그것을 보고 크기를 줄이면 되는데요. Cloudflare의 2017년 글에서는 보안을 이유로 이 알림을 막아 버리는 곳이 많다고 이야기합니다. 알림을 받지 못하면 연결은 오류도 없이 멈춰 있다가 시간 초과로 끊어집니다.⁠<sup><a href="https://blog.cloudflare.com/ip-fragmentation-is-broken/">[8]</a></sup> 원인을 찾기 어려운 이유가 여기에 있습니다.</p>
+<p>이럴 때는 직접 크기를 정해서 보내 볼 수 있습니다. 아래는 man page에 있는 옵션으로 만든 예시인데, <code>-M do</code> 가 쪼개지 말고 보내라는 뜻입니다.⁠<sup><a href="https://man7.org/linux/man-pages/man8/ping.8.html">[9]</a></sup></p>
+<figure class="yb-code is-term"><figcaption><span><i class="badge" style="--line:#9DA0A8;--fill:#393B40" aria-hidden="true" data-t=">"></i>터미널</span><button type="button">복사</button></figcaption><pre tabindex="0"><code><span class="l"><span class="c"># </span><span class="f">1422</span> + ICMP 헤더 <span class="n">8</span> + IP 헤더 <span class="n">20</span> = <span class="n">1450</span>, 지나가야 정상</span><span class="l">ping <span class="a">-M</span> do <span class="a">-s</span> <span class="n">1422</span> <span class="n">10</span>.<span class="n">0</span>.<span class="n">1</span>.<span class="n">6</span></span><span class="l"></span><span class="l"><span class="c"># </span><span class="f">1</span>바이트만 더 크게 = <span class="n">1451</span>, 지나가지 못해야 정상</span><span class="l">ping <span class="a">-M</span> do <span class="a">-s</span> <span class="n">1423</span> <span class="n">10</span>.<span class="n">0</span>.<span class="n">1</span>.<span class="n">6</span></span></code></pre></figure>
+<p>첫 번째부터 실패한다면 길 어딘가에 생각보다 작은 칸이 있다는 뜻입니다.</p>
+<div class="yb-box has-mark"><p class="q-title"><strong>상자에 넣었다고 잠긴 것은 아닙니다</strong></p><p>터널이라고 하면 <dfn tabindex="0" role="button" aria-describedby="say-vxlan-8">VPN</dfn>처럼 암호화가 되어 있을 것 같지만, VXLAN은 감싸기만 할 뿐 내용을 숨겨 주지 않습니다. 중간에서 보면 안의 내용이 그대로 보이는 투명한 상자인 셈입니다. 보호가 필요하다면 IPsec 같은 방법을 따로 써야 합니다.⁠<sup><a href="https://www.rfc-editor.org/rfc/rfc7348.txt">[3]</a></sup></p></div>
+<h2>VLAN과 VXLAN, 무엇을 써야 할까?</h2>
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th></th>
+<th>VLAN</th>
+<th>VXLAN</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>방법</td>
+<td>번호 스티커를 붙임</td>
+<td>상자에 넣어 보냄</td>
+</tr>
+<tr>
+<td>네트워크 수</td>
+<td>약 4천 개</td>
+<td>약 1,600만 개</td>
+</tr>
+<tr>
+<td>진짜 스위치 설정</td>
+<td>번호마다 필요</td>
+<td>서버끼리 통신만 되면 됨</td>
+</tr>
+<tr>
+<td>추가되는 크기</td>
+<td>4바이트</td>
+<td>50바이트</td>
+</tr>
+<tr>
+<td>어울리는 곳</td>
+<td>관리자가 만드는 네트워크</td>
+<td>사용자가 자유롭게 만드는 네트워크</td>
+</tr>
+</tbody>
+</table></div>
+<p>둘 중 하나만 써야 하는 것은 아닙니다. OpenStack에서는 관리자가 실제 네트워크와 이어 주는 <strong>프로바이더 네트워크</strong>에는 주로 VLAN을, 사용자가 직접 만드는 <strong>셀프서비스 네트워크</strong>에는 대부분 VXLAN 같은 오버레이를 사용합니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/intro-os-networking.html">[2]</a></sup></p>
+<p>비슷한 방식으로 <strong>Geneve</strong>도 있습니다. VXLAN처럼 상자에 넣는데 상자 겉면에 메모를 더 적을 수 있게 만든 방식이라고 보시면 됩니다.⁠<sup><a href="https://www.rfc-editor.org/rfc/rfc8926.txt">[10]</a></sup> 앞으로 어떤 정보가 더 필요해질지 모르니 처음부터 칸을 늘릴 수 있게 해 둔 것인데요.⁠<sup><a href="https://www.redhat.com/en/blog/what-geneve">[11]</a></sup> 지난 글에 나온 OVN은 이 메모에 데이터가 어느 포트에서 나와 어느 포트로 가는지까지 적어 보냅니다.⁠<sup><a href="https://blog.russellbryant.net/post/2017/05/2017-05-30-ovn-geneve-vs-vxlan-does-it-matter/">[12]</a></sup> 이름이 나오면 VXLAN의 친척이라고 생각하셔도 괜찮습니다.</p>
+<h2>실제로는 어떻게 고를까? LINE의 이야기</h2>
+<p>그럼 상자에 넣는 방법이 언제나 정답일까요? LINE은 2018년에 사내 클라우드의 새 네트워크를 만들면서 VXLAN 같은 오버레이를 쓰지 않기로 했습니다. 상자를 싸고 뜯는 비용이 들고 네트워크도 복잡해지기 때문이었는데요. 대신 서버가 위에 있는 스위치에게 "이 IP를 가진 VM은 저희 집에 있어요"라고 하나하나 알려 주는 방법을 골랐습니다. 기존 Neutron 에이전트로는 할 수 없는 일이라 플러그인을 직접 만들었고, 테스트까지 두 달 정도 걸렸다고 합니다.⁠<sup><a href="https://engineering.linecorp.com/ko/blog/openstack-summit-vancouver-2018-recap-2-2/">[13]</a></sup></p>
+<p>그런데 1년 뒤인 2019년 글에는 다시 상자가 등장합니다. 앞의 방법에서는 모든 팀이 네트워크 하나를 같이 써야 했는데요. 외부 회사가 개발한 프로그램까지 같은 네트워크에서 돌리면 사내 클라우드의 어디로든 접속할 수 있으니 위험했던 것입니다. 그래서 팀마다 네트워크를 나눌 수 있도록 <dfn tabindex="0" role="button" aria-describedby="say-vxlan-9">SRv6</dfn>로 오버레이를 새로 만들었습니다.⁠<sup><a href="https://engineering.linecorp.com/en/blog/verda-at-cloudnative-openstack-days-2019-2-2">[14]</a></sup></p>
+<p>상자는 공짜가 아닙니다. <u>하지만 서로 믿을 수 없는 팀들이 같은 서버를 나눠 쓴다면 그 값을 낼 이유가 생깁니다.</u> VLAN이냐 VXLAN이냐보다 누구와 무엇을 나눠야 하는지를 먼저 정해야 하는 것이죠.</p>
+<h2>마무리</h2>
+<p>오늘은 서로 다른 서버에 있는 VM이 같은 네트워크에 있을 수 있는 방법에 대해서 알아봤습니다. 정리하면 <strong>VLAN</strong>은 데이터에 번호 스티커를 붙이는 방법이고, <strong>VXLAN</strong>은 데이터를 상자에 넣어 상대 서버로 보내는 방법입니다. 덕분에 진짜 네트워크를 건드리지 않고도 가상 네트워크를 얼마든지 만들 수 있게 되었습니다.</p>
+<p>이제 VM끼리는 어디에 있든 통신할 수 있습니다. 그런데 우리가 만든 웹 서버는 결국 인터넷에 있는 사람들이 접속해야 하는데요. VM이 가지고 있는 <code>10.0.1.5</code> 같은 IP는 우리 네트워크 안에서만 통하는 주소입니다.</p>
+<blockquote class="q-big"><p><strong>그럼 VM은 어떻게 인터넷에 나가고, 바깥에서는 어떻게 VM을 찾아올 수 있을까요?</strong></p></blockquote>
+<p>다음 글 VM을 바깥과 연결하기에서 이어서 알아보도록 하겠습니다.</p>
+<h2>참고한 자료</h2>
+<p>번호가 붙은 문장은 2026년 12월 29일에 아래 자료에서 확인했습니다. 비유와 예시, 말풍선의 용어 풀이는 이해를 돕기 위해 붙인 설명입니다.</p>
+<ol>
+<li><a href="https://docs.openstack.org/neutron/latest/admin/intro-basic-networking.html">Neutron 문서, Basic networking</a></li>
+<li><a href="https://docs.openstack.org/neutron/latest/admin/intro-os-networking.html">Neutron 문서, OpenStack Networking</a></li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc7348.txt">RFC 7348, Virtual eXtensible Local Area Network (VXLAN), 2014</a></li>
+<li><a href="https://docs.openstack.org/neutron/latest/admin/deploy-ovs-selfservice.html">Neutron 문서, Open vSwitch: Self-service networks</a></li>
+<li><a href="https://vincent.bernat.ch/en/blog/2017-vxlan-linux">Vincent Bernat, VXLAN &#x26; Linux (2017)</a> · 기술 블로그</li>
+<li><a href="https://assafmuller.com/2014/02/23/ml2-address-population/">Assaf Muller, ML2: Address Population (2014)</a> · 기술 블로그</li>
+<li><a href="https://docs.openstack.org/neutron/latest/admin/config-mtu.html">Neutron 문서, MTU Considerations</a></li>
+<li><a href="https://blog.cloudflare.com/ip-fragmentation-is-broken/">Cloudflare, Broken packets: IP fragmentation is flawed (2017)</a> · 기술 블로그</li>
+<li><a href="https://man7.org/linux/man-pages/man8/ping.8.html">Linux man page, ping(8)</a></li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc8926.txt">RFC 8926, Geneve: Generic Network Virtualization Encapsulation, 2020</a></li>
+<li><a href="https://www.redhat.com/en/blog/what-geneve">Red Hat, What is GENEVE? (2017)</a> · 공식 글</li>
+<li><a href="https://blog.russellbryant.net/post/2017/05/2017-05-30-ovn-geneve-vs-vxlan-does-it-matter/">Russell Bryant, OVN: Geneve vs VXLAN, Does it Matter? (2017)</a> · 기술 블로그</li>
+<li><a href="https://engineering.linecorp.com/ko/blog/openstack-summit-vancouver-2018-recap-2-2/">LINE, OpenStack Summit Vancouver 2018 참관 후기(하) (2018)</a> · 기술 블로그</li>
+<li><a href="https://engineering.linecorp.com/en/blog/verda-at-cloudnative-openstack-days-2019-2-2">LINE, Verda at CloudNative/OpenStack Days 2019 (2/2) (2019)</a> · 기술 블로그</li>
+</ol><aside class="says" aria-label="용어 풀이"><p class="say" id="say-vxlan-1"><b>트렁크</b>스위치 포트 하나로 여러 VLAN의 데이터를 함께 보내도록 설정한 것입니다. 번호 스티커를 떼지 않고 그대로 넘겨줍니다.</p><p class="say" id="say-vxlan-2"><b>프레임</b>같은 네트워크 안에서 데이터를 나르는 단위입니다. 보내는 쪽과 받는 쪽의 MAC 주소가 적혀 있습니다.</p><p class="say" id="say-vxlan-3"><b>캡슐화</b>원래 데이터를 고치지 않고 통째로 다른 데이터의 내용물로 집어넣는 것입니다. 약을 캡슐에 넣는 것과 같습니다.</p><p class="say" id="say-vxlan-4"><b>오버레이</b>위에 덧씌웠다는 뜻입니다. 반대로 아래에서 실제로 데이터를 나르는 진짜 네트워크는 언더레이라고 부릅니다.</p><p class="say" id="say-vxlan-5"><b>멀티캐스트</b>신청한 여러 곳에 한 번에 보내는 방식입니다. 모두에게 보내는 브로드캐스트보다 범위가 좁습니다.</p><p class="say" id="say-vxlan-6"><b>헤더</b>데이터 앞에 붙는 안내 정보입니다. 보내는 곳, 받는 곳, 종류 등이 적혀 있습니다.</p><p class="say" id="say-vxlan-7"><b>UDP</b>상대가 받았는지 확인하지 않고 바로 보내는 전송 방식입니다. VXLAN 상자는 이 방식으로 4789번 포트에 보냅니다.</p><p class="say" id="say-vxlan-8"><b>VPN</b>인터넷 위에 암호화된 전용 통로를 만드는 기술입니다. 집에서 회사 네트워크에 접속할 때 많이 씁니다.</p><p class="say" id="say-vxlan-9"><b>SRv6</b>IPv6 주소 자리에 지나갈 길과 할 일을 적어서 데이터를 감싸 보내는 방식입니다. VXLAN과 방법은 다르지만 상자에 넣는다는 점은 같습니다.</p></aside></article><nav class="in more" aria-label="이어서 읽을 글"><h2>이어서 읽기</h2><div class="grid two"><a class="card" href="/dev-blog/vm-disk/"><span class="pic study"><img class="still" src="/dev-blog/img/m-vm-disk.webp" width="1440" height="900" alt=""></span><span class="txt"><small>공부 · 클라우드 기초 9편 · <time datetime="2026-12-29">2026.12.29</time></small><strong>VM의 디스크는 어디에 저장될까</strong><span>VM의 디스크가 되는 파일과 raw, QCOW2 형식에 대해 정리한 글입니다.</span></span></a><a class="card" href="/dev-blog/neutron/"><span class="pic study"><img class="still" src="/dev-blog/img/m-neutron.webp" width="1440" height="900" alt=""></span><span class="txt"><small>공부 · 클라우드 기초 6편 · <time datetime="2026-12-29">2026.12.29</time></small><strong>Neutron과 가상 네트워크</strong><span>네트워크, 서브넷, 포트, 라우터가 무엇이고 VM이 IP를 어떻게 받는지에 대해 정리한 글입니다.</span></span></a></div></nav></main>
+<footer><div class="in"><p>황창구리의 기록</p><a href="https://github.com/Hchanghyeon">GitHub</a></div></footer>
+<script>const POSTS = [["/dev-blog/container-runtime/","docker run을 하면 일어나는 일","docker run을 하면 일어나는 일 명령어 한 줄이 dockerd, containerd, shim, runc를 거쳐 프로세스가 되는 과정에 대해 정리한 글입니다. 공부 · 클라우드 기초 15편 클라우드 컨테이너 리눅스 도커는 프로그램 하나가 아니다 1단계: 창구에서 기획사로 2단계: 무대 준비하기 3단계: runc가 무대를 세운다 4단계: runc는 퇴근한다 관리자가 꺼지면 컨테이너도 꺼질까? 설치팀만 바꿀 수도 있다 창구와 기획사를 빼는 경우도 있다 마무리 참고한 자료","/dev-blog/img/m-container-runtime.webp"],["/dev-blog/container-image/","컨테이너 이미지는 왜 가벼울까","컨테이너 이미지는 왜 가벼울까 이미지의 레이어와 overlayfs, 그리고 manifest와 digest에 대해 정리한 글입니다. 공부 · 클라우드 기초 14편 클라우드 컨테이너 리눅스 이미지는 무엇일까? 투명 필름을 겹쳐 보기 고친 내용은 맨 위에 쌓인다 여러 장을 한 장으로 보여 주는 overlayfs vm 디스크와는 무엇이 다를까? 순서만 바꿔도 빌드가 빨라진다 그래도 이미지는 작은 편이 좋다 레이어가 진짜인지는 어떻게 알까? 마무리 참고한 자료","/dev-blog/img/m-container-image.webp"],["/dev-blog/container/","컨테이너와 VM은 무엇이 다를까","컨테이너와 vm은 무엇이 다를까 컨테이너가 가상 컴퓨터가 아니라 프로세스인 이유와, 네임스페이스와 cgroup이 하는 일에 대해 정리한 글입니다. 공부 · 클라우드 기초 13편 클라우드 컨테이너 리눅스 vm에서 아까운 것 찾아보기 아파트와 공유 오피스 보이는 것을 나누기: 네임스페이스 쓰는 양을 정하기: cgroup 그럼 vm보다 무조건 좋은 걸까? 마무리 참고한 자료","/dev-blog/img/m-container.webp"],["/dev-blog/live-migration/","켜진 채로 옮기는 라이브 마이그레이션","켜진 채로 옮기는 라이브 마이그레이션 실행 중인 vm을 끄지 않고 다른 서버로 옮기는 원리에 대해 정리한 글입니다. 공부 · 클라우드 기초 12편 클라우드 가상화 openstack 언제 옮겨야 할까? 무엇을 옮겨야 할까? 멈추지 않고 여러 번 복사하기 끝나지 않는 이사 post-copy: 사람 먼저, 짐은 나중에 디스크는 어떻게 할까? 옮겼는데 왜 접속이 안 끊길까? 옮기는 동안 누가 엿보면 어떻게 될까? 마무리 참고한 자료","/dev-blog/img/m-live-migration.webp"],["/dev-blog/nova-scheduling/","VM을 어느 서버에 놓을까","vm을 어느 서버에 놓을까 서버 한 대에 vm을 몇 대까지 올릴지, 여러 서버 중 어디에 놓을지 정하는 방법에 대해 정리한 글입니다. 공부 · 클라우드 기초 11편 클라우드 openstack cpu는 가진 것보다 더 많이 팔 수 있습니다 메모리는 사정이 다릅니다 placement는 자리를 이렇게 계산합니다 점수: 펼쳐 놓기와 모아 놓기 이 둘은 떨어뜨려 주세요 서버 안에도 좋은 자리가 있습니다 cpu를 혼자 쓰게 해주기 마무리 참고한 자료","/dev-blog/img/m-nova-scheduling.webp"],["/dev-blog/cinder-ceph/","Cinder와 Ceph","cinder와 ceph vm과 따로 살아남는 디스크인 볼륨과, 그 데이터를 여러 서버에 나눠 담는 ceph에 대해 정리한 글입니다. 공부 · 클라우드 기초 10편 클라우드 저장소 openstack 호텔 방의 서랍과 내 캐리어 cinder: 볼륨을 맡은 창구 ceph: 여러 서버의 디스크를 하나처럼 조각은 어디에 있을까? 묻지 않고 계산하기 쓸 때는 어떻게 세 벌이 될까? 서버 한 대가 고장 나면? 실제로는 얼마나 크게 쓸까? openstack과 ceph를 함께 쓰면 마무리 참고한 자료","/dev-blog/img/m-cinder-ceph.webp"],["/dev-blog/vm-disk/","VM의 디스크는 어디에 저장될까","vm의 디스크는 어디에 저장될까 vm의 디스크가 되는 파일과 raw, qcow2 형식에 대해 정리한 글입니다. 공부 · 클라우드 기초 9편 클라우드 가상화 저장소 vm의 디스크는 서버에 있는 파일 raw: 있는 그대로 저장하기 qcow2: 쓴 만큼만 저장하기 번호표는 왜 두 장일까? backing file: 원본 위에 얹기 스냅샷: 되돌아갈 지점 남기기 그럼 raw와 qcow2 중 무엇을 써야 할까? 실제로는 어떻게 쓸까? 마무리 참고한 자료","/dev-blog/img/m-vm-disk.webp"],["/dev-blog/vxlan/","서버를 넘는 가상 네트워크, VLAN과 VXLAN","서버를 넘는 가상 네트워크, vlan과 vxlan 서로 다른 서버에 있는 vm이 어떻게 같은 네트워크에 있을 수 있는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 7편 클라우드 네트워크 openstack 무엇이 문제일까? 첫 번째 방법, vlan: 스티커 붙이기 두 번째 방법, vxlan: 상자에 넣어 보내기 vm 1에서 vm 2까지 따라가 보기 주소록은 어떻게 만들어질까? 상자에도 자리가 필요하다: mtu vlan과 vxlan, 무엇을 써야 할까? 실제로는 어떻게 고를까? line의 이야기 마무리 참고한 자료","/dev-blog/img/m-vxlan.webp"],["/dev-blog/neutron/","Neutron과 가상 네트워크","neutron과 가상 네트워크 네트워크, 서브넷, 포트, 라우터가 무엇이고 vm이 ip를 어떻게 받는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 6편 클라우드 네트워크 openstack 스위치만으로는 왜 부족할까? 네트워크, 서브넷, 포트, 라우터 서브넷의 /24는 무슨 뜻일까? 직접 만들어 보기 vm은 자기 ip를 어떻게 알게 될까? 두 팀이 같은 ip를 써도 괜찮을까? 라우터는 어떻게 만들어질까? 이 일은 누가 하고 있을까? 실제 클라우드에서는 어떻게 쓸까? 마무리 참고한 자료","/dev-blog/img/m-neutron.webp"],["/dev-blog/vm-network/","VM의 랜선은 어디에 꽂혀 있을까","vm의 랜선은 어디에 꽂혀 있을까 tap과 리눅스 브리지, open vswitch로 이어지는 서버 안의 가상 네트워크에 대해 정리한 글입니다. 공부 · 클라우드 기초 5편 클라우드 네트워크 openstack 진짜 컴퓨터라면 어떻게 연결할까? 랜선을 대신하는 tap 스위치를 대신하는 리눅스 브리지 바깥으로는 어떻게 나갈까? 서버가 많아지면? open vswitch openstack에서는 어떻게 연결될까? 직접 확인해보고 싶다면 마무리 참고한 자료","/dev-blog/img/m-vm-network.webp"],["/dev-blog/openstack-vm/","OpenStack에서 VM이 만들어지기까지","openstack에서 vm이 만들어지기까지 명령어 한 줄이 여섯 단계를 거쳐서 vm이 되는 과정을 따라가 보는 글입니다. 공부 · 클라우드 기초 4편 클라우드 openstack 우선 주문서부터 써보기 전체 흐름 먼저 보기 1단계 인증: 토큰 받기 2단계 접수: 바로 응답하기 3단계 서버 선택: 후보 줄이기 4단계 디스크: 원본 함께 쓰기 5단계 네트워크: 포트에 연결하기 6단계 부팅: vm 켜기 실제로는 명령어를 직접 칠까? 만들다가 막혔다면 어디를 봐야 할까? 마무리 참고한 자료","/dev-blog/img/m-openstack-vm.webp"],["/dev-blog/openstack/","클라우드와 OpenStack","클라우드와 openstack 서버 여러 대를 묶어서 vm을 나눠 주는 클라우드의 의미와 openstack을 이루는 서비스에 대해 정리한 글입니다. 공부 · 클라우드 기초 3편 클라우드 openstack 서버가 여러 대면 무슨 일이 생길까? 클라우드란? 어디까지 내가 관리해야 할까? 이미 aws가 있는데 왜 직접 만들까? openstack은 어떤 서비스로 이루어져 있을까? 서비스 안쪽은 어떻게 생겼을까? 서비스는 어느 서버에서 돌까? kvm과는 어떻게 연결될까? 마무리 참고한 자료","/dev-blog/img/m-openstack.webp"],["/dev-blog/kvm-qemu/","KVM과 QEMU","kvm과 qemu kvm과 qemu가 일을 어떻게 나눠서 vm 한 대를 돌리는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 2편 클라우드 가상화 컴퓨터 한 대에는 무엇이 필요할까? kvm 없이 qemu만 쓰면 어떻게 될까? vm은 어떻게 동작할까? 실제로는 어떤 함수를 호출할까? 리눅스가 보기에 vm은 프로세스 하나 메모리 주소는 왜 두 번 찾아야 할까? 장치는 어떻게 빠르게 만들까? virtio 빠르게 만들었는데도 느리다면? 직접 확인해보기 마무리 참고한 자료","/dev-blog/img/m-kvm-qemu.webp"],["/dev-blog/hypervisor/","가상화와 하이퍼바이저","가상화와 하이퍼바이저 서버 한 대를 여러 대처럼 나눠 쓰는 방법과 그 일을 하는 하이퍼바이저의 원리에 대해 정리한 글입니다. 공부 · 클라우드 기초 1편 클라우드 가상화 왜 서버를 나눠 쓸까? 아파트로 생각해보기 좋은 하이퍼바이저의 조건 위험한 순간에만 끼어드는 방법: 트랩 그런데 x86에서는 왜 안 됐을까? 해결 방법 1. 실행하기 전에 고쳐 두기 2. 게스트 os가 직접 부탁하게 하기 3. cpu를 고치기 그래서 얼마나 빨라졌을까? 실제 클라우드는 어떻게 바뀌어 왔을까? type 1과 type 2 마무리 참고한 자료","/dev-blog/img/m-hypervisor.webp"],["/dev-blog/15/","중심 좌표로부터 특정 거리에 속하는 데이터 불러오기","중심 좌표로부터 특정 거리에 속하는 데이터 불러오기 특정 중심 좌표로부터 특정 거리에 속하는 게스트 모집 글 불러오기 개발 pickple 성능개선 mysql 공간 자료형 공간 인덱스 하버사인 백엔드 batchsize 1. 기능 1.1 두 좌표 사이의 거리 구하기 - 피타고라스 공식 1.2 두 좌표 사이의 거리 구하기 - 하버사인 공식 2. 성능 테스트 및 개선 2.1 mysql point 자료형 사용하기 2.2 fetch join을 통한 lazy loading n+1 문제 방지 2.3 batch size 조절을 통한 n+1 문제 방지 2.4 성능 개선 후기 기타","/dev-blog/img/m-15.webp"],["/dev-blog/20s-review/","개발자가 되기 전 나의 10년 회고록","개발자가 되기 전 나의 10년 회고록 19살 때부터 29살까지 개발자가 되기 이전 나의 10년 회고록 회고 회고 성장일기 고등학생 시절 기능 경기 대회 취업 준비 대기업 합격 고졸 황그래 사원 회사 생활 시작 군 휴직, 그리고 복직 개발자가 되고 싶다 퇴사 새로운 시작, 대학으로 다양한 경험 컴퓨터공학부 근로 장학생 과 1등을 하다 전공 튜터링 전공 동아리 회장 한국전자전 졸업 작품 전시 컴퓨터공학부 조교 졸업 취업 준비 프로그래머스 백엔드 데브코스 지원 과정 교육 기간 피어 리뷰 pre팀(6명) new팀(4명) 배운 점 현재의 나 마지막으로","/dev-blog/img/m-20s-review.webp"],["/dev-blog/5/","공연 예매시 발생하는 좌석 동시성 문제 해결하기","공연 예매시 발생하는 좌석 동시성 문제 해결하기 프로그래머스 백엔드 데브코스 프로젝트를 진행하며 겪은 동시성 문제를 해결하는 내용에 대한 글입니다. 개발 트러블 슈팅 1. 문제 2. 왜 이런일이 발생되는 걸까? 3. 해결 방법 3.1 낙관적 락 3.2 비관적 락 3.3 redis를 활용한 분산 락(pub - sub) 4. ngrinder를 활용한 락 종류 별 성능 테스트 4.1 낙관적 락 4.2 비관적 락 4.3 redis를 활용한 분산 락 4.4 락 종류 별 비교 4.5 결론 5. 트러블 슈팅 5.1 트랜잭션 안에 좌석 수를 감소시키는 로직에만 낙관적 락 적용해보기","/dev-blog/img/m-5.webp"],["/dev-blog/4/","서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법","서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법 기본적인 네트워크와 클라이언트에서 서버로 접속이 되지 않을 때 해볼 수 있는 트러블 슈팅 방법을 적은 글입니다. 개발 트러블 슈팅 트러블 슈팅을 위한 배경 지식 기본적인 네트워크 환경 ip가 포함된 네트워크 환경 3way handshake tcpdump 예제 클라이언트에서 정상적으로 서버에 접속되는 경우 클라이언트에서 정상적으로 서버에 접속되지 않는 경우 마지막으로 번외","/dev-blog/img/m-4.webp"]];</script><script src="/dev-blog/app.js"></script><script>mark('post-vxlan')</script></body></html>
