@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>KVM과 QEMU | 황창구리의 기록</title><link rel="canonical" href="https://hchanghyeon.github.io/dev-blog/kvm-qemu/"><link rel="icon" href="/dev-blog/face-s.webp">
+<meta property="og:type" content="article"><meta property="og:site_name" content="황창구리의 기록"><meta property="og:url" content="https://hchanghyeon.github.io/dev-blog/kvm-qemu/"><meta property="og:title" content="KVM과 QEMU"><meta property="og:description" content="KVM과 QEMU가 일을 어떻게 나눠서 VM 한 대를 돌리는지에 대해 정리한 글입니다."><meta property="og:image" content="https://hchanghyeon.github.io/dev-blog/img/s-kvm-qemu.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="750"><meta name="twitter:card" content="summary_large_image">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="KVM과 QEMU가 일을 어떻게 나눠서 VM 한 대를 돌리는지에 대해 정리한 글입니다.">
+<link rel="stylesheet" href="/dev-blog/site.css"></head>
+<body>
+<header id="top"><div class="bar"><a href="/dev-blog/" aria-label="황창구리의 기록 첫 화면"><img src="/dev-blog/face-s.webp" width="36" height="36" alt=""></a><button type="button" id="open" aria-haspopup="dialog" aria-label="메뉴 열기"><i></i><i></i><i></i></button></div></header>
+<dialog id="menu" aria-label="메뉴"><div class="head"><div class="bar"><span></span><button type="button" id="close" aria-label="메뉴 닫기"><i></i><i></i></button></div>
+<input id="q" type="search" placeholder="글 찾기" aria-label="글 찾기" autocomplete="off"></div>
+<div class="list"><div id="found" aria-live="polite"></div><nav aria-label="글"><section><h2><a href="/dev-blog/dev/" data-v="dev">개발<small>3</small></a></h2><a class="item" href="/dev-blog/15/" data-v="post-15"><img src="/dev-blog/img/m-15.webp" width="72" height="45" loading="lazy" alt=""><span>중심 좌표로부터 특정 거리에 속하는 데이터 불러오기</span></a><a class="item" href="/dev-blog/5/" data-v="post-5"><img src="/dev-blog/img/m-5.webp" width="72" height="45" loading="lazy" alt=""><span>공연 예매시 발생하는 좌석 동시성 문제 해결하기</span></a><a class="item" href="/dev-blog/4/" data-v="post-4"><img src="/dev-blog/img/m-4.webp" width="72" height="45" loading="lazy" alt=""><span>서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법</span></a></section><section><h2><a href="/dev-blog/retro/" data-v="retro">회고<small>1</small></a></h2><a class="item" href="/dev-blog/20s-review/" data-v="post-20s-review"><img src="/dev-blog/img/m-20s-review.webp" width="72" height="45" loading="lazy" alt=""><span>개발자가 되기 전 나의 10년 회고록</span></a></section><section><h2><a href="/dev-blog/study/" data-v="study">공부<small>4</small></a></h2><a class="item" href="/dev-blog/hypervisor/" data-v="post-hypervisor"><img src="/dev-blog/img/m-hypervisor.webp" width="72" height="45" loading="lazy" alt=""><span>가상화와 하이퍼바이저</span></a><a class="item" href="/dev-blog/kvm-qemu/" data-v="post-kvm-qemu"><img src="/dev-blog/img/m-kvm-qemu.webp" width="72" height="45" loading="lazy" alt=""><span>KVM과 QEMU</span></a><a class="item" href="/dev-blog/openstack/" data-v="post-openstack"><img src="/dev-blog/img/m-openstack.webp" width="72" height="45" loading="lazy" alt=""><span>클라우드와 OpenStack</span></a><a class="rest" href="/dev-blog/study/">공부 글 4개 모두 보기</a></section></nav></div>
+<p class="links"><a href="/dev-blog/all/" data-v="all">글 전체</a><a href="/dev-blog/about/" data-v="about">소개</a><a href="https://github.com/Hchanghyeon">GitHub</a></p></dialog>
+<main><header class="top post study"><div class="in"><div><p><a href="/dev-blog/study/">공부 · 클라우드 기초 2편</a></p><h1>KVM과 QEMU</h1><p>2026.12.29</p><p class="made">AI와 함께 공식 문서와 논문 같은 레퍼런스를 바탕으로 정리한 글입니다.</p></div><img class="still" src="/dev-blog/img/m-kvm-qemu.webp" width="1440" height="900" alt=""></div></header><article class="yb-prose in has-say"><p><a href="/dev-blog/hypervisor/">지난 글</a>에서는 하이퍼바이저의 원리에 대해서 알아봤습니다. 보통 명령은 CPU가 그대로 실행하고, 위험한 명령에서만 멈춘다는 것이 핵심이었는데요. 그럼 리눅스에서는 <strong>누가 이 일을 하고 있는 걸까요?</strong> 이번 글에서는 그 주인공인 <strong>KVM</strong>과 <strong>QEMU</strong>에 대해서 이야기해보도록 하겠습니다.</p>
+<h2>컴퓨터 한 대에는 무엇이 필요할까?</h2>
+<p>VM도 결국 컴퓨터이기 때문에 진짜 컴퓨터가 가지고 있는 것들이 모두 있어야 합니다. 크게 나눠보면 아래와 같이 두 가지로 나눌 수 있습니다.</p>
+<ul>
+<li><strong>계산하는 것</strong>: CPU와 메모리</li>
+<li><strong>그 밖의 장치</strong>: 디스크, 랜카드, 화면, 키보드</li>
+</ul>
+<p>그런데 이 둘은 성격이 많이 다릅니다. CPU는 1초에 수십억 번 일하기 때문에 조금만 느려져도 바로 티가 나고, 장치는 종류가 많아서 하나하나 흉내 내야 합니다. <u>그래서 빨라야 하는 CPU는 KVM이, 종류가 많은 장치는 QEMU가 맡게 됩니다.</u></p>
+<img src="/dev-blog/img/kvm-qemu-1.webp" width="1360" height="914" loading="lazy" decoding="async" alt="맨 아래 CPU와 메모리, 그 위 리눅스 커널 안에 KVM, 그 위에 QEMU가 있고 QEMU가 디스크, 랜카드, 화면, 키보드를 만들어 올린 그림">
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th></th>
+<th>KVM</th>
+<th>QEMU</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>맡는 일</td>
+<td>CPU의 가상화 기능을 켜고 VM의 코드를 돌리기⁠<sup><a href="https://www.kernel.org/doc/ols/2007/ols2007v1-pages-225-230.pdf">[1]</a></sup></td>
+<td>디스크, 랜카드 같은 장치를 흉내 내기⁠<sup><a href="https://www.usenix.org/legacy/event/usenix05/tech/freenix/full_papers/bellard/bellard.pdf">[2]</a></sup></td>
+</tr>
+<tr>
+<td>있는 곳</td>
+<td><dfn tabindex="0" role="button" aria-describedby="say-kvm-qemu-1">리눅스 커널</dfn> 안</td>
+<td><dfn tabindex="0" role="button" aria-describedby="say-kvm-qemu-2">사용자 공간</dfn>의 일반 프로그램</td>
+</tr>
+</tbody>
+</table></div>
+<p>자동차로 비유하면 KVM은 엔진이고, QEMU는 차체와 계기판, 문이라고 볼 수 있습니다. 엔진만 있으면 탈 수가 없고, 엔진이 없는 차체는 스스로 달릴 수가 없겠죠?</p>
+<h2>KVM 없이 QEMU만 쓰면 어떻게 될까?</h2>
+<p>사실 QEMU는 혼자서도 VM을 돌릴 수 있습니다! 지난 글에서 말씀드렸던 <strong>에뮬레이션</strong> 방식으로 CPU까지 소프트웨어로 흉내 내는 것인데요. QEMU에서 이 일을 하는 부분을 <dfn tabindex="0" role="button" aria-describedby="say-kvm-qemu-3">TCG</dfn>라고 합니다.⁠<sup><a href="https://www.qemu.org/docs/master/system/introduction.html">[3]</a></sup></p>
+<img src="/dev-blog/img/kvm-qemu-2.webp" width="1360" height="900" loading="lazy" decoding="async" alt="ARM 명령이 TCG 번역을 거쳐 x86 CPU에서 실행되고, 번역 결과가 캐시에 저장되어 다음부터는 바로 실행되는 그림">
+<p>예를 들어 x86 노트북에서 ARM용 운영체제를 돌린다고 가정해보겠습니다. x86 CPU는 ARM 명령을 알아듣지 못하기 때문에 중간에서 TCG가 번역을 해줍니다. 그리고 같은 코드가 다시 나오면 전에 번역해 둔 결과를 꺼내서 쓰게 됩니다. 그래서 매번 한 줄씩 해석하는 방식보다는 빠릅니다.⁠<sup><a href="https://www.usenix.org/legacy/event/usenix05/tech/freenix/full_papers/bellard/bellard.pdf">[2]</a></sup></p>
+<p>하지만 아무리 그래도 CPU가 그대로 실행하는 것만큼 빠르지는 않습니다. <u>CPU 종류가 다르면 번역이 꼭 필요하지만, 종류가 같다면 굳이 번역할 이유가 없는 거죠!</u> 이렇게 종류가 같을 때 번역 대신 사용하는 것이 바로 KVM입니다.</p>
+<div class="yb-box has-mark"><p class="q-title"><strong>따로 지정하지 않으면 번역으로 동작합니다</strong></p><p>QEMU는 별도로 지정하지 않으면 TCG로 동작합니다.⁠<sup><a href="https://www.qemu.org/docs/master/system/introduction.html">[3]</a></sup> 그래서 VM이 이상하게 느리다면 KVM이 켜져 있는지부터 확인해보시면 좋을 것 같습니다. 그리고 QEMU 문서에는 TCG로 돌릴 때의 격리와 보안은 보장하지 않는다고도 적혀 있습니다.⁠<sup><a href="https://www.qemu.org/docs/master/system/security.html">[4]</a></sup></p></div>
+<h2>VM은 어떻게 동작할까?</h2>
+<p>그럼 이제 KVM과 QEMU가 서로 어떻게 주고받는지 알아보도록 하겠습니다. VM은 아래의 순서를 끊임없이 반복하게 됩니다.⁠<sup><a href="https://www.kernel.org/doc/ols/2007/ols2007v1-pages-225-230.pdf">[1]</a></sup></p>
+<img src="/dev-blog/img/kvm-qemu-3.webp" width="1360" height="1292" loading="lazy" decoding="async" alt="QEMU가 KVM에 실행을 부탁하고, KVM이 CPU를 게스트 모드로 바꾸고, CPU가 도움이 필요하면 KVM으로, 입출력이면 QEMU까지 올라가는 순환">
+<p><strong>동작 방식</strong></p>
+<ol>
+<li>QEMU가 KVM에 "이 VM을 실행해 줘"라고 부탁합니다.</li>
+<li>KVM이 CPU를 <strong>게스트 모드</strong>로 바꿉니다. 이때부터는 진짜 CPU가 VM의 코드를 그대로 실행합니다.</li>
+<li>VM이 혼자서 할 수 없는 일을 만나면 CPU가 게스트 모드에서 나와 KVM으로 돌아옵니다. 이것을 <dfn tabindex="0" role="button" aria-describedby="say-kvm-qemu-4">VM exit</dfn>라고 부릅니다.</li>
+<li>KVM이 처리할 수 있는 일이면 처리하고 바로 2번으로 돌아갑니다. 만약 디스크를 읽는 것과 같은 입출력이라면 QEMU까지 올라가고, QEMU가 처리한 뒤에 다시 1번으로 돌아갑니다.</li>
+</ol>
+<p>조금 더 쉽게 예를 들어보면, VM이 <code>1 + 1</code> 을 계산할 때는 2번에서 끝나게 됩니다. 하지만 VM이 디스크를 읽을 때는 4번까지 올라가고 QEMU가 디스크 파일을 읽어서 돌려주게 되는 것이죠. 즉 <u>계산은 가장 아래에서 끝나고, 장치를 만질 때만 위로 올라오게 됩니다.</u></p>
+<h2>실제로는 어떤 함수를 호출할까?</h2>
+<p>위에서 "부탁한다"라고 표현한 것은 실제로는 리눅스의 <dfn tabindex="0" role="button" aria-describedby="say-kvm-qemu-5">ioctl</dfn>이라는 함수를 호출하는 것입니다. KVM은 <code>/dev/kvm</code> 이라는 파일로 열려 있고 QEMU는 이 파일에 아래의 순서대로 요청을 보내게 됩니다.⁠<sup><a href="https://docs.kernel.org/virt/kvm/api.html">[5]</a></sup></p>
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>순서</th>
+<th>호출</th>
+<th>뜻</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>KVM_CREATE_VM</code></td>
+<td>빈 VM을 만듭니다. 아직 CPU도 메모리도 없습니다.</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>KVM_SET_USER_MEMORY_REGION</code></td>
+<td>QEMU가 가진 메모리를 VM의 메모리로 연결합니다.</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>KVM_CREATE_VCPU</code></td>
+<td><dfn tabindex="0" role="button" aria-describedby="say-kvm-qemu-6">가상 CPU</dfn>를 만듭니다.</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>KVM_RUN</code></td>
+<td>실행합니다. 위 그림의 ①입니다.</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>KVM_RUN</code> 이 돌아오면 QEMU는 <code>exit_reason</code> 이라는 값을 읽어서 왜 나왔는지 확인합니다. 예를 들어 <code>KVM_EXIT_IO</code> 라면 KVM이 스스로 처리하지 못한 입출력이 있었다는 의미입니다.⁠<sup><a href="https://docs.kernel.org/virt/kvm/api.html">[5]</a></sup></p>
+<h2>리눅스가 보기에 VM은 프로세스 하나</h2>
+<p>여기서 재미있는 사실이 하나 있는데요! QEMU는 일반 프로그램입니다. 그렇기 때문에 리눅스 입장에서 보면 <u>VM 한 대는 그냥 <dfn tabindex="0" role="button" aria-describedby="say-kvm-qemu-7">프로세스</dfn> 하나일 뿐입니다.</u></p>
+<p>그래서 평소에 쓰던 명령어를 그대로 사용할 수 있습니다. <code>top</code> 으로 VM의 CPU 사용량을 확인할 수 있고, <code>taskset</code> 으로 VM이 사용할 CPU를 정할 수 있고, <code>kill</code> 로 VM을 끌 수도 있습니다.⁠<sup><a href="https://www.kernel.org/doc/ols/2007/ols2007v1-pages-225-230.pdf">[1]</a></sup> 그리고 가상 CPU 하나는 그 프로세스 안에 있는 <dfn tabindex="0" role="button" aria-describedby="say-kvm-qemu-8">스레드</dfn> 하나입니다. VM에 CPU를 4개 주면 일하는 스레드가 4개 생기는 거라고 생각하시면 됩니다.</p>
+<h2>메모리 주소는 왜 두 번 찾아야 할까?</h2>
+<p>일반 프로그램은 자기 메모리가 0번부터 깔끔하게 이어져 있다고 생각합니다. 하지만 실제로는 여기저기 흩어져 있고, 운영체제가 만들어 둔 <dfn tabindex="0" role="button" aria-describedby="say-kvm-qemu-9">페이지 테이블</dfn>이라는 표를 보고 CPU가 진짜 위치를 찾아가게 됩니다.</p>
+<p>그런데 VM에서는 이 일을 <strong>두 번</strong> 해야 합니다. 게스트 OS도 똑같이 표를 만들지만, 게스트 OS가 "진짜 위치"라고 믿고 있는 곳도 사실은 가짜이기 때문입니다.⁠<sup><a href="https://docs.kernel.org/virt/kvm/x86/mmu.html">[6]</a></sup></p>
+<img src="/dev-blog/img/kvm-qemu-4.webp" width="1360" height="1134" loading="lazy" decoding="async" alt="게스트 프로그램의 3번 주소가 게스트 OS의 6번 주소로, 다시 서버의 4번 주소로 바뀌는 그림. 첫 번째 표는 게스트가, 두 번째 표는 KVM이 만듦">
+<p>그림을 보면서 따라가 볼까요? (번호는 이해를 돕기 위해 임의로 붙인 것입니다.)</p>
+<ol>
+<li>게스트 프로그램이 3번을 찾으면 게스트 OS의 표가 6번이라고 알려 줍니다.</li>
+<li>그 6번을 다시 KVM의 표에서 찾으면 서버의 진짜 위치인 4번이 나옵니다.</li>
+</ol>
+<p>처음에는 두 표를 하나로 합친 표를 KVM이 따로 만들어서 관리했습니다. 하지만 이 방식은 게스트가 자기 표를 고칠 때마다 KVM도 따라서 고쳐야 하기 때문에 복잡하고 느렸습니다.⁠<sup><a href="https://www.kernel.org/doc/ols/2007/ols2007v1-pages-225-230.pdf">[1]</a></sup> 그래서 지금은 CPU가 표 두 개를 이어서 읽는 기능을 가지고 있는데 Intel에서는 <strong>EPT</strong>, AMD에서는 <strong>NPT</strong>라고 부릅니다.⁠<sup><a href="https://docs.kernel.org/virt/kvm/x86/mmu.html">[6]</a></sup></p>
+<h2>장치는 어떻게 빠르게 만들까? virtio</h2>
+<p>이제 남은 문제는 장치입니다. 진짜 랜카드를 그대로 흉내 내게 되면 VM이 랜카드를 건드릴 때마다 게스트 모드에서 나와야 하는데요. 이렇게 나오는 일은 진짜 하드웨어를 다루는 것보다도 비쌉니다.⁠<sup><a href="https://www.kernel.org/doc/ols/2007/ols2007v1-pages-225-230.pdf">[1]</a></sup></p>
+<p>마트에서 물건을 하나 고를 때마다 계산대에 다녀온다고 생각해볼까요? 굉장히 비효율적이겠죠. <u>장바구니에 담아서 한 번에 계산하면 훨씬 빠를 것입니다.</u> 여기서 그 장바구니 역할을 하는 것이 <strong>virtio</strong>입니다.</p>
+<img src="/dev-blog/img/kvm-qemu-5.webp" width="1360" height="1012" loading="lazy" decoding="async" alt="위는 게스트가 흉내 낸 장치에 접근할 때마다 화살표가 따로 가는 모습, 아래는 virtio의 공유 큐에 요청을 모아 장치가 가져가는 모습">
+<p>우선 게스트와 하이퍼바이저가 같이 볼 수 있는 메모리에 <dfn tabindex="0" role="button" aria-describedby="say-kvm-qemu-10">큐</dfn>를 만들어 둡니다. 그리고 게스트가 요청을 큐에 넣으면 장치 쪽에서 꺼내서 처리하게 됩니다.⁠<sup><a href="https://docs.kernel.org/driver-api/virtio/virtio.html">[7]</a></sup></p>
+<p>물론 공짜는 아닙니다. 게스트 OS에 virtio용 드라이버가 있어야 하는데요. 지난 글에서 봤던 반가상화처럼 게스트가 VM 안에 있다는 것을 알고 협조하는 방식인 거죠! QEMU 문서에서도 특별한 이유가 없다면 virtio 장치를 사용하는 것을 권장하고 있습니다.⁠<sup><a href="https://www.qemu.org/docs/master/system/devices/virtio/index.html">[8]</a></sup></p>
+<h2>직접 확인해보기</h2>
+<p>그럼 리눅스 서버에서 KVM을 쓸 수 있는지는 어떻게 확인할까요? 아래의 두 줄이면 됩니다. 첫 번째 줄에서 Intel이면 <code>vmx</code>, AMD면 <code>svm</code> 이 보여야 합니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/admin/configuration/hypervisor-kvm.html">[9]</a></sup></p>
+<figure class="yb-code is-term"><figcaption><span><i class="badge" style="--line:#9DA0A8;--fill:#393B40" aria-hidden="true" data-t=">"></i>터미널</span><button type="button">복사</button></figcaption><pre tabindex="0"><code><span class="l">grep <span class="a">-E</span> <span class="s">'svm|vmx'</span> /proc/cpuinfo</span><span class="l">lsmod | grep kvm</span></code></pre></figure>
+<p>그리고 VM을 켜는 명령어는 아래와 같은 모양입니다. 자세히 보시면 위에서 이야기한 것들이 옵션 하나하나에 들어 있습니다. (공식 문서에 있는 옵션들을 모아서 만든 예시입니다.)⁠<sup><a href="https://www.qemu.org/docs/master/system/invocation.html">[10]</a></sup></p>
+<figure class="yb-code is-term"><figcaption><span><i class="badge" style="--line:#9DA0A8;--fill:#393B40" aria-hidden="true" data-t=">"></i>터미널</span><button type="button">복사</button></figcaption><pre tabindex="0"><code><span class="l">qemu-system-x86_64 \</span><span class="l">  <span class="f">-accel</span> kvm \</span><span class="l">  <span class="f">-cpu</span> host \</span><span class="l">  <span class="f">-smp</span> <span class="n">2</span> \</span><span class="l">  <span class="f">-m</span> 2G \</span><span class="l">  <span class="f">-drive</span> file=disk.qcow2,format=qcow2,if=virtio</span></code></pre></figure>
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>옵션</th>
+<th>뜻</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-accel kvm</code></td>
+<td>번역(TCG) 대신 KVM을 사용합니다</td>
+</tr>
+<tr>
+<td><code>-cpu host</code></td>
+<td>서버의 진짜 CPU를 그대로 보여 줍니다⁠<sup><a href="https://www.qemu.org/docs/master/system/introduction.html">[3]</a></sup></td>
+</tr>
+<tr>
+<td><code>-smp 2</code></td>
+<td>가상 CPU 2개</td>
+</tr>
+<tr>
+<td><code>-m 2G</code></td>
+<td>메모리 2GB</td>
+</tr>
+<tr>
+<td><code>-drive ... if=virtio</code></td>
+<td>디스크를 virtio로 연결합니다</td>
+</tr>
+</tbody>
+</table></div>
+<h2>마무리</h2>
+<p>이렇게 KVM과 QEMU가 일을 나눠서 VM 한 대를 돌리는 모습을 알아봤습니다. VM이 한두 대라면 위의 명령어만으로도 충분할 것 같습니다. 하지만 수십 대가 되면 옵션을 외우는 것도, 상태를 하나하나 챙기는 것도 어려워지겠죠? 그래서 VM을 만들고, 바꾸고, 지켜보고, 끄는 일을 하나의 정해진 방법으로 묶어 둔 <strong>libvirt</strong>라는 것이 있습니다.⁠<sup><a href="https://libvirt.org/goals.html">[11]</a></sup></p>
+<p>그런데 libvirt는 서버 한 대 안에서의 일만 다룹니다. 여러 서버를 묶어서 관리하는 일은 그 위에 따로 만들라고 문서에 적혀 있습니다.⁠<sup><a href="https://libvirt.org/goals.html">[11]</a></sup></p>
+<blockquote class="q-big"><p><strong>그럼 서버가 백 대라면 새로운 VM을 어느 서버에 만들지는 누가 정하는 걸까요?</strong></p></blockquote>
+<p>이 이야기는 다음 글 <a href="/dev-blog/openstack/">클라우드와 OpenStack</a>에서 이어서 해보도록 하겠습니다.</p>
+<h2>참고한 자료</h2>
+<p>번호가 붙은 문장은 2026년 12월 29일에 아래 자료에서 확인했습니다. 비유와 예시, 말풍선의 용어 풀이는 이해를 돕기 위해 붙인 설명입니다.</p>
+<ol>
+<li><a href="https://www.kernel.org/doc/ols/2007/ols2007v1-pages-225-230.pdf">A. Kivity 외, kvm: the Linux Virtual Machine Monitor, Linux Symposium 2007</a></li>
+<li><a href="https://www.usenix.org/legacy/event/usenix05/tech/freenix/full_papers/bellard/bellard.pdf">F. Bellard, QEMU, a Fast and Portable Dynamic Translator, USENIX 2005</a></li>
+<li><a href="https://www.qemu.org/docs/master/system/introduction.html">QEMU 문서, System Emulation Introduction</a></li>
+<li><a href="https://www.qemu.org/docs/master/system/security.html">QEMU 문서, Security</a></li>
+<li><a href="https://docs.kernel.org/virt/kvm/api.html">Linux 커널 문서, KVM API</a></li>
+<li><a href="https://docs.kernel.org/virt/kvm/x86/mmu.html">Linux 커널 문서, The x86 kvm shadow mmu</a></li>
+<li><a href="https://docs.kernel.org/driver-api/virtio/virtio.html">Linux 커널 문서, Virtio on Linux</a></li>
+<li><a href="https://www.qemu.org/docs/master/system/devices/virtio/index.html">QEMU 문서, VirtIO Devices</a></li>
+<li><a href="https://docs.openstack.org/nova/latest/admin/configuration/hypervisor-kvm.html">Nova 문서, KVM</a></li>
+<li><a href="https://www.qemu.org/docs/master/system/invocation.html">QEMU 문서, Invocation (명령 옵션)</a></li>
+<li><a href="https://libvirt.org/goals.html">libvirt 문서, Terminology and goals</a></li>
+</ol><aside class="says" aria-label="용어 풀이"><p class="say" id="say-kvm-qemu-1"><b>리눅스 커널</b>운영체제의 핵심 부분입니다. 하드웨어를 직접 다룰 수 있는 가장 높은 권한으로 돕니다.</p><p class="say" id="say-kvm-qemu-2"><b>사용자 공간</b>일반 프로그램이 도는 영역입니다. 하드웨어를 직접 만질 수 없고, 필요하면 커널에 부탁합니다.</p><p class="say" id="say-kvm-qemu-3"><b>TCG</b>Tiny Code Generator의 줄임말입니다. 게스트의 CPU 명령을 지금 컴퓨터가 알아듣는 명령으로 바꿔 주는 번역기입니다.</p><p class="say" id="say-kvm-qemu-4"><b>VM exit</b>게스트 모드에서 빠져나오는 일입니다. 지난 글의 트랩을 CPU가 정식 기능으로 지원하는 것이라고 보면 됩니다. 한 번 나올 때마다 시간이 듭니다.</p><p class="say" id="say-kvm-qemu-5"><b>ioctl</b>프로그램이 장치 파일을 통해 커널에 "이 일을 해 줘"라고 요청하는 함수입니다.</p><p class="say" id="say-kvm-qemu-6"><b>가상 CPU</b>VM이 자기 CPU라고 믿는 것입니다. vCPU라고 줄여 씁니다. 실제로는 진짜 CPU의 시간을 나눠 받습니다.</p><p class="say" id="say-kvm-qemu-7"><b>프로세스</b>실행 중인 프로그램 하나를 말합니다. 브라우저를 켜면 브라우저 프로세스가 생깁니다.</p><p class="say" id="say-kvm-qemu-8"><b>스레드</b>프로세스 안에서 실제로 일하는 단위입니다. 리눅스는 스레드마다 CPU 시간을 나눠 줍니다.</p><p class="say" id="say-kvm-qemu-9"><b>페이지 테이블</b>"프로그램이 부르는 주소 → 실제 메모리 위치"를 적어 둔 표입니다. CPU가 메모리에 접근할 때마다 이 표를 봅니다.</p><p class="say" id="say-kvm-qemu-10"><b>큐</b>먼저 들어온 것부터 차례로 꺼내는 줄입니다. virtio의 큐는 virtqueue라고 부릅니다.</p></aside></article><nav class="in more" aria-label="이어서 읽을 글"><h2>이어서 읽기</h2><div class="grid two"><a class="card" href="/dev-blog/openstack/"><span class="pic study"><img class="still" src="/dev-blog/img/m-openstack.webp" width="1440" height="900" alt=""></span><span class="txt"><small>공부 · 클라우드 기초 3편 · <time datetime="2026-12-29">2026.12.29</time></small><strong>클라우드와 OpenStack</strong><span>서버 여러 대를 묶어서 VM을 나눠 주는 클라우드의 의미와 OpenStack을 이루는 서비스에 대해 정리한 글입니다.</span></span></a><a class="card" href="/dev-blog/hypervisor/"><span class="pic study"><img class="still" src="/dev-blog/img/m-hypervisor.webp" width="1440" height="900" alt=""></span><span class="txt"><small>공부 · 클라우드 기초 1편 · <time datetime="2026-12-29">2026.12.29</time></small><strong>가상화와 하이퍼바이저</strong><span>서버 한 대를 여러 대처럼 나눠 쓰는 방법과 그 일을 하는 하이퍼바이저의 원리에 대해 정리한 글입니다.</span></span></a></div></nav></main>
+<footer><div class="in"><p>황창구리의 기록</p><a href="https://github.com/Hchanghyeon">GitHub</a></div></footer>
+<script>const POSTS = [["/dev-blog/openstack-vm/","OpenStack에서 VM이 만들어지기까지","openstack에서 vm이 만들어지기까지 명령어 한 줄이 여섯 단계를 거쳐서 vm이 되는 과정을 따라가 보는 글입니다. 공부 · 클라우드 기초 4편 클라우드 openstack 우선 주문서부터 써보기 전체 흐름 먼저 보기 1단계 인증: 토큰 받기 2단계 접수: 바로 응답하기 3단계 서버 선택: 후보 줄이기 4단계 디스크: 원본 함께 쓰기 5단계 네트워크: 포트에 연결하기 6단계 부팅: vm 켜기 만들다가 막혔다면 어디를 봐야 할까? 마무리 참고한 자료","/dev-blog/img/m-openstack-vm.webp"],["/dev-blog/openstack/","클라우드와 OpenStack","클라우드와 openstack 서버 여러 대를 묶어서 vm을 나눠 주는 클라우드의 의미와 openstack을 이루는 서비스에 대해 정리한 글입니다. 공부 · 클라우드 기초 3편 클라우드 openstack 서버가 여러 대면 무슨 일이 생길까? 클라우드란? 어디까지 내가 관리해야 할까? openstack은 어떤 서비스로 이루어져 있을까? 서비스 안쪽은 어떻게 생겼을까? 서비스는 어느 서버에서 돌까? kvm과는 어떻게 연결될까? 마무리 참고한 자료","/dev-blog/img/m-openstack.webp"],["/dev-blog/kvm-qemu/","KVM과 QEMU","kvm과 qemu kvm과 qemu가 일을 어떻게 나눠서 vm 한 대를 돌리는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 2편 클라우드 가상화 컴퓨터 한 대에는 무엇이 필요할까? kvm 없이 qemu만 쓰면 어떻게 될까? vm은 어떻게 동작할까? 실제로는 어떤 함수를 호출할까? 리눅스가 보기에 vm은 프로세스 하나 메모리 주소는 왜 두 번 찾아야 할까? 장치는 어떻게 빠르게 만들까? virtio 직접 확인해보기 마무리 참고한 자료","/dev-blog/img/m-kvm-qemu.webp"],["/dev-blog/hypervisor/","가상화와 하이퍼바이저","가상화와 하이퍼바이저 서버 한 대를 여러 대처럼 나눠 쓰는 방법과 그 일을 하는 하이퍼바이저의 원리에 대해 정리한 글입니다. 공부 · 클라우드 기초 1편 클라우드 가상화 왜 서버를 나눠 쓸까? 아파트로 생각해보기 좋은 하이퍼바이저의 조건 위험한 순간에만 끼어드는 방법: 트랩 그런데 x86에서는 왜 안 됐을까? 해결 방법 1. 실행하기 전에 고쳐 두기 2. 게스트 os가 직접 부탁하게 하기 3. cpu를 고치기 type 1과 type 2 마무리 참고한 자료","/dev-blog/img/m-hypervisor.webp"],["/dev-blog/15/","중심 좌표로부터 특정 거리에 속하는 데이터 불러오기","중심 좌표로부터 특정 거리에 속하는 데이터 불러오기 특정 중심 좌표로부터 특정 거리에 속하는 게스트 모집 글 불러오기 개발 pickple 성능개선 mysql 공간 자료형 공간 인덱스 하버사인 백엔드 batchsize 1. 기능 1.1 두 좌표 사이의 거리 구하기 - 피타고라스 공식 1.2 두 좌표 사이의 거리 구하기 - 하버사인 공식 2. 성능 테스트 및 개선 2.1 mysql point 자료형 사용하기 2.2 fetch join을 통한 lazy loading n+1 문제 방지 2.3 batch size 조절을 통한 n+1 문제 방지 2.4 성능 개선 후기 기타","/dev-blog/img/m-15.webp"],["/dev-blog/20s-review/","개발자가 되기 전 나의 10년 회고록","개발자가 되기 전 나의 10년 회고록 19살 때부터 29살까지 개발자가 되기 이전 나의 10년 회고록 회고 회고 성장일기 고등학생 시절 기능 경기 대회 취업 준비 대기업 합격 고졸 황그래 사원 회사 생활 시작 군 휴직, 그리고 복직 개발자가 되고 싶다 퇴사 새로운 시작, 대학으로 다양한 경험 컴퓨터공학부 근로 장학생 과 1등을 하다 전공 튜터링 전공 동아리 회장 한국전자전 졸업 작품 전시 컴퓨터공학부 조교 졸업 취업 준비 프로그래머스 백엔드 데브코스 지원 과정 교육 기간 피어 리뷰 pre팀(6명) new팀(4명) 배운 점 현재의 나 마지막으로","/dev-blog/img/m-20s-review.webp"],["/dev-blog/5/","공연 예매시 발생하는 좌석 동시성 문제 해결하기","공연 예매시 발생하는 좌석 동시성 문제 해결하기 프로그래머스 백엔드 데브코스 프로젝트를 진행하며 겪은 동시성 문제를 해결하는 내용에 대한 글입니다. 개발 트러블 슈팅 1. 문제 2. 왜 이런일이 발생되는 걸까? 3. 해결 방법 3.1 낙관적 락 3.2 비관적 락 3.3 redis를 활용한 분산 락(pub - sub) 4. ngrinder를 활용한 락 종류 별 성능 테스트 4.1 낙관적 락 4.2 비관적 락 4.3 redis를 활용한 분산 락 4.4 락 종류 별 비교 4.5 결론 5. 트러블 슈팅 5.1 트랜잭션 안에 좌석 수를 감소시키는 로직에만 낙관적 락 적용해보기","/dev-blog/img/m-5.webp"],["/dev-blog/4/","서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법","서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법 기본적인 네트워크와 클라이언트에서 서버로 접속이 되지 않을 때 해볼 수 있는 트러블 슈팅 방법을 적은 글입니다. 개발 트러블 슈팅 트러블 슈팅을 위한 배경 지식 기본적인 네트워크 환경 ip가 포함된 네트워크 환경 3way handshake tcpdump 예제 클라이언트에서 정상적으로 서버에 접속되는 경우 클라이언트에서 정상적으로 서버에 접속되지 않는 경우 마지막으로 번외","/dev-blog/img/m-4.webp"]];</script><script src="/dev-blog/app.js"></script><script>mark('post-kvm-qemu')</script></body></html>

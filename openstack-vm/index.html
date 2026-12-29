@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>OpenStack에서 VM이 만들어지기까지 | 황창구리의 기록</title><link rel="canonical" href="https://hchanghyeon.github.io/dev-blog/openstack-vm/"><link rel="icon" href="/dev-blog/face-s.webp">
+<meta property="og:type" content="article"><meta property="og:site_name" content="황창구리의 기록"><meta property="og:url" content="https://hchanghyeon.github.io/dev-blog/openstack-vm/"><meta property="og:title" content="OpenStack에서 VM이 만들어지기까지"><meta property="og:description" content="명령어 한 줄이 여섯 단계를 거쳐서 VM이 되는 과정을 따라가 보는 글입니다."><meta property="og:image" content="https://hchanghyeon.github.io/dev-blog/img/s-openstack-vm.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="750"><meta name="twitter:card" content="summary_large_image">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="명령어 한 줄이 여섯 단계를 거쳐서 VM이 되는 과정을 따라가 보는 글입니다.">
+<link rel="stylesheet" href="/dev-blog/site.css"></head>
+<body>
+<header id="top"><div class="bar"><a href="/dev-blog/" aria-label="황창구리의 기록 첫 화면"><img src="/dev-blog/face-s.webp" width="36" height="36" alt=""></a><button type="button" id="open" aria-haspopup="dialog" aria-label="메뉴 열기"><i></i><i></i><i></i></button></div></header>
+<dialog id="menu" aria-label="메뉴"><div class="head"><div class="bar"><span></span><button type="button" id="close" aria-label="메뉴 닫기"><i></i><i></i></button></div>
+<input id="q" type="search" placeholder="글 찾기" aria-label="글 찾기" autocomplete="off"></div>
+<div class="list"><div id="found" aria-live="polite"></div><nav aria-label="글"><section><h2><a href="/dev-blog/dev/" data-v="dev">개발<small>3</small></a></h2><a class="item" href="/dev-blog/15/" data-v="post-15"><img src="/dev-blog/img/m-15.webp" width="72" height="45" loading="lazy" alt=""><span>중심 좌표로부터 특정 거리에 속하는 데이터 불러오기</span></a><a class="item" href="/dev-blog/5/" data-v="post-5"><img src="/dev-blog/img/m-5.webp" width="72" height="45" loading="lazy" alt=""><span>공연 예매시 발생하는 좌석 동시성 문제 해결하기</span></a><a class="item" href="/dev-blog/4/" data-v="post-4"><img src="/dev-blog/img/m-4.webp" width="72" height="45" loading="lazy" alt=""><span>서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법</span></a></section><section><h2><a href="/dev-blog/retro/" data-v="retro">회고<small>1</small></a></h2><a class="item" href="/dev-blog/20s-review/" data-v="post-20s-review"><img src="/dev-blog/img/m-20s-review.webp" width="72" height="45" loading="lazy" alt=""><span>개발자가 되기 전 나의 10년 회고록</span></a></section><section><h2><a href="/dev-blog/study/" data-v="study">공부<small>4</small></a></h2><a class="item" href="/dev-blog/hypervisor/" data-v="post-hypervisor"><img src="/dev-blog/img/m-hypervisor.webp" width="72" height="45" loading="lazy" alt=""><span>가상화와 하이퍼바이저</span></a><a class="item" href="/dev-blog/kvm-qemu/" data-v="post-kvm-qemu"><img src="/dev-blog/img/m-kvm-qemu.webp" width="72" height="45" loading="lazy" alt=""><span>KVM과 QEMU</span></a><a class="item" href="/dev-blog/openstack/" data-v="post-openstack"><img src="/dev-blog/img/m-openstack.webp" width="72" height="45" loading="lazy" alt=""><span>클라우드와 OpenStack</span></a><a class="rest" href="/dev-blog/study/">공부 글 4개 모두 보기</a></section></nav></div>
+<p class="links"><a href="/dev-blog/all/" data-v="all">글 전체</a><a href="/dev-blog/about/" data-v="about">소개</a><a href="https://github.com/Hchanghyeon">GitHub</a></p></dialog>
+<main><header class="top post study"><div class="in"><div><p><a href="/dev-blog/study/">공부 · 클라우드 기초 4편</a></p><h1>OpenStack에서 VM이 만들어지기까지</h1><p>2026.12.29</p><p class="made">AI와 함께 공식 문서와 논문 같은 레퍼런스를 바탕으로 정리한 글입니다.</p></div><img class="still" src="/dev-blog/img/m-openstack-vm.webp" width="1440" height="900" alt=""></div></header><article class="yb-prose in has-say"><p><a href="/dev-blog/openstack/">지난 글</a>에서는 Keystone, Nova, Placement, Glance, Neutron과 같은 서비스들을 만나봤습니다. 그럼 VM을 만들어 달라고 요청했을 때 <strong>이 서비스들은 언제, 어떤 순서로 움직이는 걸까요?</strong> 이번 글에서는 요청 하나를 처음부터 끝까지 따라가 보도록 하겠습니다.</p>
+<h2>우선 주문서부터 써보기</h2>
+<p>아래는 VM을 만드는 명령어입니다. OpenStack에서는 VM을 <strong>인스턴스</strong>라고 부르는데요. 공식 문서에 있는 명령어에서 선택 항목 일부를 뺀 모양입니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/user/launch-instance-from-image.html">[1]</a></sup></p>
+<figure class="yb-code is-term"><figcaption><span><i class="badge" style="--line:#9DA0A8;--fill:#393B40" aria-hidden="true" data-t=">"></i>터미널</span><button type="button">복사</button></figcaption><pre tabindex="0"><code><span class="l">openstack server create \</span><span class="l">  <span class="f">--flavor</span> FLAVOR_ID \</span><span class="l">  <span class="f">--image</span> IMAGE_ID \</span><span class="l">  <span class="f">--key-name</span> KEY_NAME \</span><span class="l">  <span class="f">--security-group</span> SEC_GROUP_NAME \</span><span class="l">  INSTANCE_NAME</span></code></pre></figure>
+<p>옵션이 많아 보이지만 컴퓨터를 한 대 주문한다고 생각하면 바로 이해할 수 있습니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/user/launch-instances.html">[2]</a></sup></p>
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>옵션</th>
+<th>뜻</th>
+<th>컴퓨터 주문이라면</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--flavor</code></td>
+<td>CPU, 메모리, 디스크 크기의 묶음</td>
+<td>사양 고르기</td>
+</tr>
+<tr>
+<td><code>--image</code></td>
+<td>부팅할 디스크의 원본</td>
+<td>설치할 운영체제 고르기</td>
+</tr>
+<tr>
+<td><code>--key-name</code></td>
+<td>접속할 때 쓸 <dfn tabindex="0" role="button" aria-describedby="say-openstack-vm-1">SSH 키</dfn></td>
+<td>열쇠</td>
+</tr>
+<tr>
+<td><code>--security-group</code></td>
+<td>들어올 수 있는 <dfn tabindex="0" role="button" aria-describedby="say-openstack-vm-2">트래픽</dfn>을 정한 규칙</td>
+<td>출입 명단</td>
+</tr>
+</tbody>
+</table></div>
+<h2>전체 흐름 먼저 보기</h2>
+<p>하나씩 자세히 보기 전에 전체 흐름을 먼저 보고 넘어가도록 하겠습니다.</p>
+<img src="/dev-blog/img/openstack-vm-1.webp" width="1360" height="896" loading="lazy" decoding="async" alt="인증, 접수, 서버 선택, 디스크, 네트워크, 부팅의 여섯 단계가 화살표로 이어진 그림">
+<p>앞의 세 단계는 <strong>어디에 만들지</strong> 정하는 일로 컨트롤러에서 일어나고, 뒤의 세 단계는 <strong>실제로 만드는</strong> 일로 선택된 컴퓨트 노드에서 일어납니다.</p>
+<h2>1단계 인증: 토큰 받기</h2>
+<p>가장 먼저 Keystone에서 내가 누구인지 확인받고 <strong>토큰</strong>을 받게 됩니다. 놀이공원에서 입장할 때 손목 띠를 받는 것과 비슷한데요. 한 번 받아 두면 놀이기구를 탈 때마다 표를 다시 살 필요가 없는 것처럼, 서비스마다 아이디와 비밀번호를 다시 넣지 않고 토큰만 보여 주면 되는 거죠!</p>
+<p>이 토큰에는 내 역할과 <dfn tabindex="0" role="button" aria-describedby="say-openstack-vm-3">프로젝트</dfn> 정보가 들어 있습니다. 그래서 한 프로젝트용으로 받은 토큰은 다른 프로젝트에서 사용할 수 없습니다.⁠<sup><a href="https://docs.openstack.org/keystone/latest/admin/tokens-overview.html">[3]</a></sup></p>
+<h2>2단계 접수: 바로 응답하기</h2>
+<p>그다음 Nova의 API가 요청을 받아서 <code>nova-conductor</code> 에 넘깁니다. <u>이때 결과를 기다리지 않고 바로 응답하게 됩니다.</u>⁠<sup><a href="https://docs.openstack.org/nova/latest/reference/conductor.html">[4]</a></sup> 지난 글의 식당에서 주문받는 직원이 하던 일과 같습니다.</p>
+<blockquote class="q-big"><p><strong>그럼 응답을 받았으니 VM이 만들어진 걸까요?</strong></p></blockquote>
+<p>아직 아닙니다! 명령어를 넣자마자 응답이 오지만 VM은 아직 없는 상태인데요. 이때 상태를 확인해보면 만드는 중이라는 뜻의 <code>BUILD</code> 라고 나오게 됩니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/user/launch-instance-from-image.html">[1]</a></sup></p>
+<p>여기서부터는 <code>nova-conductor</code> 가 끝까지 진행을 맡는 현장 책임자라고 보시면 됩니다. 다음 단계에서 서버를 고르는 것도, 그 뒤에 VM을 만드는 것도 모두 conductor가 시키는 일입니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/reference/conductor.html">[4]</a></sup></p>
+<h2>3단계 서버 선택: 후보 줄이기</h2>
+<p>이제 드디어 지난 글에서 계속 궁금했던 <strong>어느 서버에 만들지</strong>를 정하게 됩니다. conductor가 <code>nova-scheduler</code> 에게 어느 서버가 좋은지 물어보면 scheduler는 아래와 같이 후보를 점점 줄여 나갑니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/reference/scheduling.html">[5]</a></sup></p>
+<img src="/dev-blog/img/openstack-vm-2.webp" width="1360" height="812" loading="lazy" decoding="async" alt="서버 여섯 대 중 자원이 남은 후보를 받고, 조건에 맞지 않는 2번과 5번이 탈락하고, 점수가 가장 높은 3번이 1위가 되는 그림">
+<p><strong>동작 방식</strong></p>
+<ol>
+<li><strong>자원이 남은 서버를 받습니다.</strong> 장부를 가지고 있는 Placement에 "CPU 2개, 메모리 4GB가 남은 서버"를 물어봅니다.</li>
+<li><strong>조건에 맞지 않는 서버를 뺍니다.</strong> 이것을 <strong>필터</strong>라고 합니다. 예를 들어 이미지가 ARM용이라면 x86 서버는 여기서 빠지게 됩니다. 통과 아니면 탈락, 둘 중 하나입니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/admin/scheduling.html">[6]</a></sup></li>
+<li><strong>남은 서버에 점수를 매깁니다.</strong> 이것을 <strong>가중치</strong>라고 합니다. 점수가 가장 높은 서버가 뽑히게 됩니다.</li>
+</ol>
+<p>서버를 뽑은 뒤에는 Placement의 장부에 "이 자리는 내가 쓴다"라고 먼저 적어 둡니다. <u>고르는 사이에 다른 요청이 그 자리를 가져갈 수도 있기 때문입니다.</u> 만약 이미 빼앗겼다면 2위 서버로 넘어가게 됩니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/reference/scheduling.html">[5]</a></sup></p>
+<p>콘서트 좌석을 고르고 결제하려는데 그 사이에 자리가 나가버리면 다른 자리를 골라야 하는 것과 같습니다. 예전에 썼던 <a href="/dev-blog/5/">좌석 동시성 문제</a>와도 비슷한 상황인 것이죠!</p>
+<div class="yb-box has-mark"><p class="q-title"><strong>예비 서버도 같이 정해 둡니다</strong></p><p>선택한 서버에서 VM을 만들다가 실패할 수도 있기 때문에 대신할 서버를 미리 뽑아 둡니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/reference/scheduling.html">[5]</a></sup> 기본 설정에서는 모두 3번까지 시도하고, 그래도 안 되면 오류 상태가 됩니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/configuration/config.html">[7]</a></sup></p></div>
+<h2>4단계 디스크: 원본 함께 쓰기</h2>
+<p>이제 무대가 선택된 컴퓨트 노드로 옮겨 갑니다. 그 서버의 <code>nova-compute</code> 가 Glance에서 이미지를 내려받게 되는데요. 이미지는 몇 GB가 될 수도 있어서 시간이 걸립니다. 물론 전에 같은 이미지를 받아 둔 서버라면 이 과정은 건너뛰게 됩니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/admin/image-caching.html">[8]</a></sup></p>
+<p>그다음 VM마다 사용할 디스크를 만듭니다.</p>
+<blockquote class="q-big"><p><strong>그럼 VM이 세 대면 이미지를 세 번 복사해야 하는 걸까요?</strong></p></blockquote>
+<p>그렇게 해도 되지만 더 좋은 방법이 있습니다.</p>
+<img src="/dev-blog/img/openstack-vm-3.webp" width="1360" height="858" loading="lazy" decoding="async" alt="원본 이미지 하나 위에 VM 세 대가 각자 바뀐 부분만 담은 얇은 층을 올려 쓰는 그림">
+<p>원본은 하나만 두고 읽기만 합니다. 그리고 VM이 파일을 고치면 고친 부분만 자기 층에 따로 적어 둡니다. 교과서 위에 투명 필름을 덮고 필기한다고 생각하면 이해하기 쉬울 것 같은데요. 교과서는 깨끗하게 남아 있고 필름만 사람마다 다른 거죠! 이런 방식을 <dfn tabindex="0" role="button" aria-describedby="say-openstack-vm-4">copy-on-write</dfn>라고 합니다.</p>
+<p><u>덕분에 VM도 빨리 만들어지고 디스크도 적게 쓰게 됩니다.</u> Nova가 기본으로 사용하는 <dfn tabindex="0" role="button" aria-describedby="say-openstack-vm-5">QCOW2</dfn> 형식이 이렇게 동작합니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/admin/configuration/hypervisor-kvm.html">[9]</a></sup></p>
+<h2>5단계 네트워크: 포트에 연결하기</h2>
+<p>컴퓨터를 샀으면 랜선을 꽂아야겠죠? VM도 마찬가지로 랜선을 꽂을 곳이 필요한데, Neutron이 만드는 <strong>포트</strong>가 바로 그 자리입니다. VM의 <dfn tabindex="0" role="button" aria-describedby="say-openstack-vm-6">MAC 주소</dfn>와 IP 주소가 이 포트에 정해지게 됩니다.⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/intro-os-networking.html">[10]</a></sup></p>
+<img src="/dev-blog/img/openstack-vm-4.webp" width="1360" height="1300" loading="lazy" decoding="async" alt="실제 네트워크에서 온 데이터가 서버 안의 가상 스위치 br-int를 지나고, 보안 그룹을 통과한 것만 포트를 거쳐 VM에 닿는 그림">
+<p>위 그림을 아래에서 위로 보시면 밖에서 온 데이터가 VM까지 가는 길입니다.</p>
+<ol>
+<li>서버 안에는 <code>br-int</code> 라는 가상 <dfn tabindex="0" role="button" aria-describedby="say-openstack-vm-7">스위치</dfn>가 있고, 이 서버에 있는 VM이 모두 여기에 연결됩니다. (Open vSwitch를 사용하는 구성일 때의 이야기입니다.)⁠<sup><a href="https://docs.openstack.org/neutron/latest/contributor/internals/openvswitch_agent.html">[11]</a></sup></li>
+<li>VM 앞에는 <strong>보안 그룹</strong>이라는 문지기가 있어서 명단에 있는 데이터만 들여보냅니다.</li>
+</ol>
+<p>여기서 중요한 것은 <u>기본 보안 그룹은 나가는 것은 모두 허용하고 들어오는 것은 막는다는 점입니다.</u>⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/intro-os-networking.html">[10]</a></sup> 그래서 VM을 처음 만들고 접속이 안 된다면 이 부분을 먼저 확인해보시면 좋을 것 같습니다. SSH로 접속하려면 22번 포트를 열어 줘야 합니다.</p>
+<p>그런데 "포트"라는 말이 두 번 나와서 조금 헷갈릴 수 있습니다. Neutron의 포트는 <strong>랜선을 꽂는 자리</strong>이고, 22번 포트의 포트는 <strong>프로그램을 구분하는 번호</strong>입니다. 이름만 같고 서로 다른 것이죠!</p>
+<h2>6단계 부팅: VM 켜기</h2>
+<p>디스크와 네트워크가 준비되면 <code>nova-compute</code> 가 libvirt에 VM을 켜 달라고 요청합니다. 여기서부터는 <a href="/dev-blog/kvm-qemu/">두 번째 글</a>에서 알아본 내용 그대로입니다. libvirt가 QEMU를 실행하고, QEMU가 KVM으로 VM의 코드를 돌리게 됩니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/install/get-started-compute.html">[12]</a></sup></p>
+<blockquote class="q-big"><p><strong>그런데 이미지는 여러 VM이 같이 쓰는 원본인데 내 SSH 키는 어떻게 들어가는 걸까요?</strong></p></blockquote>
+<p>막 켜진 VM은 <code>169.254.169.254</code> 라는 정해진 주소에 자기 정보를 물어보게 됩니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/admin/metadata-service.html">[13]</a></sup> 그럼 호스트 이름과 SSH 키가 담긴 답을 받게 되고, 이미지 안에 들어 있는 <dfn tabindex="0" role="button" aria-describedby="say-openstack-vm-8">cloud-init</dfn> 같은 프로그램이 이 정보를 가지고 처음 설정을 해줍니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/user/metadata.html">[14]</a></sup></p>
+<p>이렇게 해서 상태가 <code>BUILD</code> 에서 <code>ACTIVE</code> 로 바뀌면 끝입니다!⁠<sup><a href="https://docs.openstack.org/nova/latest/user/launch-instance-from-image.html">[1]</a></sup></p>
+<h2>만들다가 막혔다면 어디를 봐야 할까?</h2>
+<p>순서를 알고 있으면 어디서 멈췄는지를 보고 원인을 좁혀 나갈 수 있습니다. 아래 표는 공식 문서에 있는 절차는 아니고, 위의 단계를 바탕으로 정리해본 점검표입니다.</p>
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>증상</th>
+<th>멈춘 단계</th>
+<th>먼저 볼 것</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>요청이 바로 거절됨</td>
+<td>1 · 2</td>
+<td>토큰의 프로젝트와 역할, <dfn tabindex="0" role="button" aria-describedby="say-openstack-vm-9">할당량</dfn></td>
+</tr>
+<tr>
+<td>금방 오류 상태가 됨</td>
+<td>3</td>
+<td>자리가 남은 서버가 있는지, 필터에 모두 걸렸는지</td>
+</tr>
+<tr>
+<td><code>BUILD</code> 가 오래감</td>
+<td>4</td>
+<td>이미지 크기, 그 서버의 <code>nova-compute</code> 로그</td>
+</tr>
+<tr>
+<td><code>ACTIVE</code> 인데 접속 안 됨</td>
+<td>5 · 6</td>
+<td>보안 그룹, IP, SSH 키</td>
+</tr>
+</tbody>
+</table></div>
+<h2>마무리</h2>
+<p>이렇게 명령어 한 줄이 VM이 되기까지의 과정을 모두 따라가 봤습니다. 지금까지의 네 편을 간단하게 정리하면 아래와 같습니다.</p>
+<ol>
+<li><a href="/dev-blog/hypervisor/">가상화와 하이퍼바이저</a>: 위험한 명령에서만 멈추면 서버 한 대를 빠르고 안전하게 나눌 수 있습니다.</li>
+<li><a href="/dev-blog/kvm-qemu/">KVM과 QEMU</a>: CPU는 KVM이, 장치는 QEMU가 맡아서 VM 한 대를 돌립니다.</li>
+<li><a href="/dev-blog/openstack/">클라우드와 OpenStack</a>: 서버가 여러 대가 되면 자리를 정하고 연결해 줄 OpenStack이 필요합니다.</li>
+<li>이번 글: 요청은 인증, 접수, 서버 선택, 디스크, 네트워크, 부팅의 순서를 거쳐 VM이 됩니다.</li>
+</ol>
+<p>여기까지가 큰 그림이었고, 이제부터는 각 단계를 하나씩 더 자세히 알아보고자 합니다. 첫 번째는 5단계에서 잠깐 지나갔던 네트워크입니다.</p>
+<blockquote class="q-big"><p><strong>VM의 랜선을 꽂는 자리가 포트라고 했는데, 그 랜선은 실제로 어디에 꽂혀 있는 걸까요?</strong></p></blockquote>
+<p>이 이야기는 다음 글 VM의 랜선은 어디에 꽂혀 있을까에서 이어서 해보도록 하겠습니다.</p>
+<h2>참고한 자료</h2>
+<p>번호가 붙은 문장은 2026년 12월 29일에 아래 자료에서 확인했습니다. 비유와 예시, 말풍선의 용어 풀이는 이해를 돕기 위해 붙인 설명입니다.</p>
+<ol>
+<li><a href="https://docs.openstack.org/nova/latest/user/launch-instance-from-image.html">Nova 문서, Launch an instance from an image</a></li>
+<li><a href="https://docs.openstack.org/nova/latest/user/launch-instances.html">Nova 문서, Launch instances</a></li>
+<li><a href="https://docs.openstack.org/keystone/latest/admin/tokens-overview.html">Keystone 문서, Tokens</a></li>
+<li><a href="https://docs.openstack.org/nova/latest/reference/conductor.html">Nova 문서, Conductor as a place for orchestrating tasks</a></li>
+<li><a href="https://docs.openstack.org/nova/latest/reference/scheduling.html">Nova 문서, Scheduling</a></li>
+<li><a href="https://docs.openstack.org/nova/latest/admin/scheduling.html">Nova 문서, Compute schedulers</a></li>
+<li><a href="https://docs.openstack.org/nova/latest/configuration/config.html">Nova 문서, Configuration Options (scheduler.max_attempts)</a></li>
+<li><a href="https://docs.openstack.org/nova/latest/admin/image-caching.html">Nova 문서, Image Caching</a></li>
+<li><a href="https://docs.openstack.org/nova/latest/admin/configuration/hypervisor-kvm.html">Nova 문서, KVM</a></li>
+<li><a href="https://docs.openstack.org/neutron/latest/admin/intro-os-networking.html">Neutron 문서, OpenStack Networking</a></li>
+<li><a href="https://docs.openstack.org/neutron/latest/contributor/internals/openvswitch_agent.html">Neutron 문서, Open vSwitch L2 Agent</a></li>
+<li><a href="https://docs.openstack.org/nova/latest/install/get-started-compute.html">Nova 문서, Compute service overview</a></li>
+<li><a href="https://docs.openstack.org/nova/latest/admin/metadata-service.html">Nova 문서, Metadata service (운영자용)</a></li>
+<li><a href="https://docs.openstack.org/nova/latest/user/metadata.html">Nova 문서, Metadata (사용자용)</a></li>
+</ol><aside class="says" aria-label="용어 풀이"><p class="say" id="say-openstack-vm-1"><b>SSH 키</b>비밀번호 대신 쓰는 열쇠 파일입니다. 자물쇠 역할의 공개 키는 서버에 두고, 열쇠인 개인 키는 내가 가집니다.</p><p class="say" id="say-openstack-vm-2"><b>트래픽</b>네트워크로 오가는 데이터를 말합니다.</p><p class="say" id="say-openstack-vm-3"><b>프로젝트</b>OpenStack에서 자원을 묶는 단위입니다. 팀이나 서비스마다 하나씩 만들어 VM과 네트워크를 따로 관리합니다.</p><p class="say" id="say-openstack-vm-4"><b>copy-on-write</b>"쓸 때 복사한다"는 뜻입니다. 읽기만 할 때는 원본을 함께 쓰고, 고치는 순간에만 따로 저장합니다. 줄여서 COW라고 씁니다.</p><p class="say" id="say-openstack-vm-5"><b>QCOW2</b>QEMU가 쓰는 디스크 파일 형식입니다. 두 번째 글의 disk.qcow2가 이것입니다.</p><p class="say" id="say-openstack-vm-6"><b>MAC 주소</b>랜카드마다 붙는 고유 번호입니다. 같은 네트워크 안에서 장치를 구분하는 데 씁니다.</p><p class="say" id="say-openstack-vm-7"><b>스위치</b>여러 장치의 랜선을 모아 서로 통신하게 해 주는 장비입니다. 공유기 뒤의 여러 구멍을 떠올리면 됩니다. br-int는 이것을 소프트웨어로 만든 것입니다.</p><p class="say" id="say-openstack-vm-8"><b>cloud-init</b>VM이 처음 켜질 때 한 번 돌면서 이름, 키, 초기 설정을 맞춰 주는 프로그램입니다. 클라우드용 이미지에 흔히 들어 있습니다.</p><p class="say" id="say-openstack-vm-9"><b>할당량</b>프로젝트마다 쓸 수 있는 VM 수나 CPU 수의 한도입니다. quota라고 부릅니다.</p></aside></article><nav class="in more" aria-label="이어서 읽을 글"><h2>이어서 읽기</h2><div class="grid two"><a class="card" href="/dev-blog/openstack/"><span class="pic study"><img class="still" src="/dev-blog/img/m-openstack.webp" width="1440" height="900" alt=""></span><span class="txt"><small>공부 · 클라우드 기초 3편 · <time datetime="2026-12-29">2026.12.29</time></small><strong>클라우드와 OpenStack</strong><span>서버 여러 대를 묶어서 VM을 나눠 주는 클라우드의 의미와 OpenStack을 이루는 서비스에 대해 정리한 글입니다.</span></span></a></div></nav></main>
+<footer><div class="in"><p>황창구리의 기록</p><a href="https://github.com/Hchanghyeon">GitHub</a></div></footer>
+<script>const POSTS = [["/dev-blog/openstack-vm/","OpenStack에서 VM이 만들어지기까지","openstack에서 vm이 만들어지기까지 명령어 한 줄이 여섯 단계를 거쳐서 vm이 되는 과정을 따라가 보는 글입니다. 공부 · 클라우드 기초 4편 클라우드 openstack 우선 주문서부터 써보기 전체 흐름 먼저 보기 1단계 인증: 토큰 받기 2단계 접수: 바로 응답하기 3단계 서버 선택: 후보 줄이기 4단계 디스크: 원본 함께 쓰기 5단계 네트워크: 포트에 연결하기 6단계 부팅: vm 켜기 만들다가 막혔다면 어디를 봐야 할까? 마무리 참고한 자료","/dev-blog/img/m-openstack-vm.webp"],["/dev-blog/openstack/","클라우드와 OpenStack","클라우드와 openstack 서버 여러 대를 묶어서 vm을 나눠 주는 클라우드의 의미와 openstack을 이루는 서비스에 대해 정리한 글입니다. 공부 · 클라우드 기초 3편 클라우드 openstack 서버가 여러 대면 무슨 일이 생길까? 클라우드란? 어디까지 내가 관리해야 할까? openstack은 어떤 서비스로 이루어져 있을까? 서비스 안쪽은 어떻게 생겼을까? 서비스는 어느 서버에서 돌까? kvm과는 어떻게 연결될까? 마무리 참고한 자료","/dev-blog/img/m-openstack.webp"],["/dev-blog/kvm-qemu/","KVM과 QEMU","kvm과 qemu kvm과 qemu가 일을 어떻게 나눠서 vm 한 대를 돌리는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 2편 클라우드 가상화 컴퓨터 한 대에는 무엇이 필요할까? kvm 없이 qemu만 쓰면 어떻게 될까? vm은 어떻게 동작할까? 실제로는 어떤 함수를 호출할까? 리눅스가 보기에 vm은 프로세스 하나 메모리 주소는 왜 두 번 찾아야 할까? 장치는 어떻게 빠르게 만들까? virtio 직접 확인해보기 마무리 참고한 자료","/dev-blog/img/m-kvm-qemu.webp"],["/dev-blog/hypervisor/","가상화와 하이퍼바이저","가상화와 하이퍼바이저 서버 한 대를 여러 대처럼 나눠 쓰는 방법과 그 일을 하는 하이퍼바이저의 원리에 대해 정리한 글입니다. 공부 · 클라우드 기초 1편 클라우드 가상화 왜 서버를 나눠 쓸까? 아파트로 생각해보기 좋은 하이퍼바이저의 조건 위험한 순간에만 끼어드는 방법: 트랩 그런데 x86에서는 왜 안 됐을까? 해결 방법 1. 실행하기 전에 고쳐 두기 2. 게스트 os가 직접 부탁하게 하기 3. cpu를 고치기 type 1과 type 2 마무리 참고한 자료","/dev-blog/img/m-hypervisor.webp"],["/dev-blog/15/","중심 좌표로부터 특정 거리에 속하는 데이터 불러오기","중심 좌표로부터 특정 거리에 속하는 데이터 불러오기 특정 중심 좌표로부터 특정 거리에 속하는 게스트 모집 글 불러오기 개발 pickple 성능개선 mysql 공간 자료형 공간 인덱스 하버사인 백엔드 batchsize 1. 기능 1.1 두 좌표 사이의 거리 구하기 - 피타고라스 공식 1.2 두 좌표 사이의 거리 구하기 - 하버사인 공식 2. 성능 테스트 및 개선 2.1 mysql point 자료형 사용하기 2.2 fetch join을 통한 lazy loading n+1 문제 방지 2.3 batch size 조절을 통한 n+1 문제 방지 2.4 성능 개선 후기 기타","/dev-blog/img/m-15.webp"],["/dev-blog/20s-review/","개발자가 되기 전 나의 10년 회고록","개발자가 되기 전 나의 10년 회고록 19살 때부터 29살까지 개발자가 되기 이전 나의 10년 회고록 회고 회고 성장일기 고등학생 시절 기능 경기 대회 취업 준비 대기업 합격 고졸 황그래 사원 회사 생활 시작 군 휴직, 그리고 복직 개발자가 되고 싶다 퇴사 새로운 시작, 대학으로 다양한 경험 컴퓨터공학부 근로 장학생 과 1등을 하다 전공 튜터링 전공 동아리 회장 한국전자전 졸업 작품 전시 컴퓨터공학부 조교 졸업 취업 준비 프로그래머스 백엔드 데브코스 지원 과정 교육 기간 피어 리뷰 pre팀(6명) new팀(4명) 배운 점 현재의 나 마지막으로","/dev-blog/img/m-20s-review.webp"],["/dev-blog/5/","공연 예매시 발생하는 좌석 동시성 문제 해결하기","공연 예매시 발생하는 좌석 동시성 문제 해결하기 프로그래머스 백엔드 데브코스 프로젝트를 진행하며 겪은 동시성 문제를 해결하는 내용에 대한 글입니다. 개발 트러블 슈팅 1. 문제 2. 왜 이런일이 발생되는 걸까? 3. 해결 방법 3.1 낙관적 락 3.2 비관적 락 3.3 redis를 활용한 분산 락(pub - sub) 4. ngrinder를 활용한 락 종류 별 성능 테스트 4.1 낙관적 락 4.2 비관적 락 4.3 redis를 활용한 분산 락 4.4 락 종류 별 비교 4.5 결론 5. 트러블 슈팅 5.1 트랜잭션 안에 좌석 수를 감소시키는 로직에만 낙관적 락 적용해보기","/dev-blog/img/m-5.webp"],["/dev-blog/4/","서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법","서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법 기본적인 네트워크와 클라이언트에서 서버로 접속이 되지 않을 때 해볼 수 있는 트러블 슈팅 방법을 적은 글입니다. 개발 트러블 슈팅 트러블 슈팅을 위한 배경 지식 기본적인 네트워크 환경 ip가 포함된 네트워크 환경 3way handshake tcpdump 예제 클라이언트에서 정상적으로 서버에 접속되는 경우 클라이언트에서 정상적으로 서버에 접속되지 않는 경우 마지막으로 번외","/dev-blog/img/m-4.webp"]];</script><script src="/dev-blog/app.js"></script><script>mark('post-openstack-vm')</script></body></html>

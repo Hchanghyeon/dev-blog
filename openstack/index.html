@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>클라우드와 OpenStack | 황창구리의 기록</title><link rel="canonical" href="https://hchanghyeon.github.io/dev-blog/openstack/"><link rel="icon" href="/dev-blog/face-s.webp">
+<meta property="og:type" content="article"><meta property="og:site_name" content="황창구리의 기록"><meta property="og:url" content="https://hchanghyeon.github.io/dev-blog/openstack/"><meta property="og:title" content="클라우드와 OpenStack"><meta property="og:description" content="서버 여러 대를 묶어서 VM을 나눠 주는 클라우드의 의미와 OpenStack을 이루는 서비스에 대해 정리한 글입니다."><meta property="og:image" content="https://hchanghyeon.github.io/dev-blog/img/s-openstack.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="750"><meta name="twitter:card" content="summary_large_image">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="서버 여러 대를 묶어서 VM을 나눠 주는 클라우드의 의미와 OpenStack을 이루는 서비스에 대해 정리한 글입니다.">
+<link rel="stylesheet" href="/dev-blog/site.css"></head>
+<body>
+<header id="top"><div class="bar"><a href="/dev-blog/" aria-label="황창구리의 기록 첫 화면"><img src="/dev-blog/face-s.webp" width="36" height="36" alt=""></a><button type="button" id="open" aria-haspopup="dialog" aria-label="메뉴 열기"><i></i><i></i><i></i></button></div></header>
+<dialog id="menu" aria-label="메뉴"><div class="head"><div class="bar"><span></span><button type="button" id="close" aria-label="메뉴 닫기"><i></i><i></i></button></div>
+<input id="q" type="search" placeholder="글 찾기" aria-label="글 찾기" autocomplete="off"></div>
+<div class="list"><div id="found" aria-live="polite"></div><nav aria-label="글"><section><h2><a href="/dev-blog/dev/" data-v="dev">개발<small>3</small></a></h2><a class="item" href="/dev-blog/15/" data-v="post-15"><img src="/dev-blog/img/m-15.webp" width="72" height="45" loading="lazy" alt=""><span>중심 좌표로부터 특정 거리에 속하는 데이터 불러오기</span></a><a class="item" href="/dev-blog/5/" data-v="post-5"><img src="/dev-blog/img/m-5.webp" width="72" height="45" loading="lazy" alt=""><span>공연 예매시 발생하는 좌석 동시성 문제 해결하기</span></a><a class="item" href="/dev-blog/4/" data-v="post-4"><img src="/dev-blog/img/m-4.webp" width="72" height="45" loading="lazy" alt=""><span>서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법</span></a></section><section><h2><a href="/dev-blog/retro/" data-v="retro">회고<small>1</small></a></h2><a class="item" href="/dev-blog/20s-review/" data-v="post-20s-review"><img src="/dev-blog/img/m-20s-review.webp" width="72" height="45" loading="lazy" alt=""><span>개발자가 되기 전 나의 10년 회고록</span></a></section><section><h2><a href="/dev-blog/study/" data-v="study">공부<small>4</small></a></h2><a class="item" href="/dev-blog/hypervisor/" data-v="post-hypervisor"><img src="/dev-blog/img/m-hypervisor.webp" width="72" height="45" loading="lazy" alt=""><span>가상화와 하이퍼바이저</span></a><a class="item" href="/dev-blog/kvm-qemu/" data-v="post-kvm-qemu"><img src="/dev-blog/img/m-kvm-qemu.webp" width="72" height="45" loading="lazy" alt=""><span>KVM과 QEMU</span></a><a class="item" href="/dev-blog/openstack/" data-v="post-openstack"><img src="/dev-blog/img/m-openstack.webp" width="72" height="45" loading="lazy" alt=""><span>클라우드와 OpenStack</span></a><a class="rest" href="/dev-blog/study/">공부 글 4개 모두 보기</a></section></nav></div>
+<p class="links"><a href="/dev-blog/all/" data-v="all">글 전체</a><a href="/dev-blog/about/" data-v="about">소개</a><a href="https://github.com/Hchanghyeon">GitHub</a></p></dialog>
+<main><header class="top post study"><div class="in"><div><p><a href="/dev-blog/study/">공부 · 클라우드 기초 3편</a></p><h1>클라우드와 OpenStack</h1><p>2026.12.29</p><p class="made">AI와 함께 공식 문서와 논문 같은 레퍼런스를 바탕으로 정리한 글입니다.</p></div><img class="still" src="/dev-blog/img/m-openstack.webp" width="1440" height="900" alt=""></div></header><article class="yb-prose in has-say"><p><a href="/dev-blog/kvm-qemu/">지난 글</a>에서는 VM 한 대가 어떻게 동작하는지에 대해서 알아봤습니다. 그리고 마지막에 질문이 하나 남아 있었는데요. <strong>서버가 백 대라면 새로운 VM을 어느 서버에 만들지는 누가 정하는 걸까요?</strong> 이번 글에서는 이 질문에 대해서 이야기해보고자 합니다.</p>
+<h2>서버가 여러 대면 무슨 일이 생길까?</h2>
+<div class="yb-box has-mark"><p class="q-title"><strong>예를 들어 봅시다.</strong></p><p>사내 개발자 백 명에게 VM을 나눠 주는 담당자가 있다고 가정해보겠습니다. 서버마다 KVM은 이미 깔려 있습니다. 이때 한 사람이 와서 "CPU 2개, 메모리 4GB짜리 하나 주세요!"라고 하면 담당자는 어떤 일을 해야 할까요?</p></div>
+<ol>
+<li>이 사람이 VM을 받아도 되는 사람인지 확인합니다.</li>
+<li>백 대 중에서 자리가 남은 서버를 찾습니다.</li>
+<li>그 서버로 운영체제 <dfn tabindex="0" role="button" aria-describedby="say-openstack-1">이미지</dfn>를 옮깁니다.</li>
+<li>네트워크에 연결하고 IP를 정합니다.</li>
+<li>VM을 켜고 결과를 알려 줍니다.</li>
+</ol>
+<p>한 명이면 괜찮겠지만 백 명이 계속해서 요청한다면 담당자가 굉장히 힘들겠죠? <u>이 담당자의 일을 프로그램으로 만든 것이 바로 OpenStack입니다.</u> 그래서 사용자는 담당자를 기다릴 필요 없이 화면이나 명령어로 직접 요청할 수 있게 됩니다.</p>
+<img src="/dev-blog/img/openstack-2.webp" width="1360" height="858" loading="lazy" decoding="async" alt="OpenStack이 서버 네 대에 지시하고, 서버마다 VM이 여러 개 올라가 있는 그림">
+<h2>클라우드란?</h2>
+<p>이렇게 자원을 모아 두고 필요한 만큼 바로 받아서 쓰는 방식을 클라우드라고 하는데요. 미국 국립표준기술연구소(NIST)에서는 클라우드의 특징을 다섯 가지로 정리하고 있습니다.⁠<sup><a href="https://nvlpubs.nist.gov/nistpubs/legacy/sp/nistspecialpublication800-145.pdf">[1]</a></sup> 말로만 보면 조금 딱딱해서 전기와 비교해봤습니다.</p>
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>특징</th>
+<th>뜻</th>
+<th>전기라면</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>주문형 셀프서비스</td>
+<td>직원을 거치지 않고 직접 받음</td>
+<td>콘센트에 꽂으면 바로 나옴</td>
+</tr>
+<tr>
+<td>넓은 네트워크 접근</td>
+<td>네트워크로 어디서나 사용</td>
+<td>집집마다 전선이 연결됨</td>
+</tr>
+<tr>
+<td>자원 풀링</td>
+<td>여러 고객이 자원을 함께 씀</td>
+<td>발전소 하나를 여러 집이 나눠 씀</td>
+</tr>
+<tr>
+<td>빠른 탄력성</td>
+<td>필요할 때 늘리고 줄임</td>
+<td>에어컨을 켜면 더 쓰고, 끄면 덜 씀</td>
+</tr>
+<tr>
+<td>측정되는 서비스</td>
+<td>사용량을 재서 알려 줌</td>
+<td>계량기가 있음</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote class="q-big"><p><strong>그럼 VM을 사용하고 있으면 다 클라우드라고 할 수 있는 걸까요?</strong></p></blockquote>
+<p><u>VM을 쓴다고 해서 모두 클라우드인 것은 아닙니다.</u> 예를 들어 담당자에게 메일을 보내고 하루를 기다려서 VM을 받는다면, 위의 특징 중에서 첫 번째인 셀프서비스가 빠져 있는 거죠!</p>
+<h2>어디까지 내가 관리해야 할까?</h2>
+<p>클라우드는 어디까지 맡기는지에 따라서 아래와 같이 세 가지로 나뉩니다.⁠<sup><a href="https://nvlpubs.nist.gov/nistpubs/legacy/sp/nistspecialpublication800-145.pdf">[1]</a></sup></p>
+<img src="/dev-blog/img/openstack-1.webp" width="1360" height="934" loading="lazy" decoding="async" alt="서버, 운영체제, 실행 환경, 앱의 네 층에서 IaaS는 위의 세 층, PaaS는 앱만 사용자가 관리하고 SaaS는 모두 제공자가 관리하는 그림">
+<ul>
+<li><strong>IaaS</strong>: 빈 컴퓨터를 빌리는 방식입니다. 운영체제부터 직접 고르고 관리해야 합니다.</li>
+<li><strong>PaaS</strong>: 내가 만든 앱만 올리는 방식입니다. 운영체제와 <dfn tabindex="0" role="button" aria-describedby="say-openstack-2">실행 환경</dfn>은 맡기고 설정 일부만 만지게 됩니다.</li>
+<li><strong>SaaS</strong>: 이미 완성된 서비스를 사용하는 방식입니다. 웹 메일을 떠올리시면 됩니다.</li>
+</ul>
+<p><u>VM을 나눠 주는 OpenStack은 이 중에서 IaaS에 해당합니다.</u>⁠<sup><a href="https://docs.openstack.org/install-guide/overview.html">[2]</a></sup> 앞의 두 글에서 알아본 것이 바로 이 그림의 맨 아래에 있는 서버를 여러 VM으로 나누는 기술이었던 거죠!</p>
+<h2>OpenStack은 어떤 서비스로 이루어져 있을까?</h2>
+<p>OpenStack은 프로그램 하나가 아닙니다. 담당자가 하던 일을 하나씩 나눠 맡은 여러 서비스의 모음이고, 서비스끼리는 <dfn tabindex="0" role="button" aria-describedby="say-openstack-3">API</dfn>로 통신합니다.⁠<sup><a href="https://docs.openstack.org/install-guide/overview.html">[2]</a></sup> 이름이 많아서 처음에는 헷갈릴 수 있는데, 문서에서도 계속 이 이름으로 부르기 때문에 먼저 익혀 두시면 좋을 것 같습니다.</p>
+<img src="/dev-blog/img/openstack-3.webp" width="1360" height="1138" loading="lazy" decoding="async" alt="가운데 Nova가 있고 위에 웹 화면 Horizon과 신원을 확인하는 Keystone, 아래에 Placement, Glance, Neutron, Cinder가 연결된 그림">
+<div class="yb-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>담당자가 하던 일</th>
+<th>맡은 서비스</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>받아도 되는 사람인지 확인하기</td>
+<td><strong>Keystone</strong>: 인증과 권한⁠<sup><a href="https://docs.openstack.org/keystone/latest/getting-started/architecture.html">[3]</a></sup></td>
+</tr>
+<tr>
+<td>VM을 만들고 끄기</td>
+<td><strong>Nova</strong>: VM의 처음부터 끝까지⁠<sup><a href="https://docs.openstack.org/nova/latest/install/get-started-compute.html">[4]</a></sup></td>
+</tr>
+<tr>
+<td>자리가 남은 서버 찾기</td>
+<td><strong>Placement</strong>: 서버마다 남은 CPU, 메모리, 디스크를 적어 둔 장부⁠<sup><a href="https://docs.openstack.org/placement/latest/">[5]</a></sup></td>
+</tr>
+<tr>
+<td>운영체제 이미지 옮기기</td>
+<td><strong>Glance</strong>: 이미지 보관소⁠<sup><a href="https://docs.openstack.org/glance/latest/install/get-started.html">[6]</a></sup></td>
+</tr>
+<tr>
+<td>네트워크에 연결하기</td>
+<td><strong>Neutron</strong>: 가상 네트워크와 IP⁠<sup><a href="https://docs.openstack.org/neutron/latest/admin/intro-os-networking.html">[7]</a></sup></td>
+</tr>
+<tr>
+<td>디스크를 더 붙이기</td>
+<td><strong>Cinder</strong>: VM에 붙였다 뗄 수 있는 <dfn tabindex="0" role="button" aria-describedby="say-openstack-4">볼륨</dfn>⁠<sup><a href="https://docs.openstack.org/cinder/latest/">[8]</a></sup></td>
+</tr>
+<tr>
+<td>요청 받는 창구</td>
+<td><strong>Horizon</strong>: 웹 화면⁠<sup><a href="https://docs.openstack.org/install-guide/get-started-logical-architecture.html">[9]</a></sup></td>
+</tr>
+</tbody>
+</table></div>
+<p>간단하게 말하면 가운데에 있는 <strong>Nova</strong>가 VM을 만드는 주인공이고, 나머지는 Nova가 필요할 때마다 부르는 전문가라고 생각하시면 됩니다.</p>
+<h2>서비스 안쪽은 어떻게 생겼을까?</h2>
+<p>그럼 이 일곱 개의 서비스를 하나하나 다 외워야 하는 걸까요? 다행히 그럴 필요는 없습니다! 안쪽 구조가 대체로 비슷하기 때문입니다.⁠<sup><a href="https://docs.openstack.org/install-guide/get-started-logical-architecture.html">[9]</a></sup></p>
+<img src="/dev-blog/img/openstack-4.webp" width="1360" height="926" loading="lazy" decoding="async" alt="API가 요청을 받아 메시지 큐에 넣고 작업자가 꺼내 처리하며, 둘 다 데이터베이스에 상태를 기록하는 그림">
+<p>식당으로 비유하면 아래와 같습니다.</p>
+<ul>
+<li><strong>API</strong>: 주문을 받는 직원입니다. 주문만 받고 요리는 하지 않습니다.</li>
+<li><strong>메시지 큐</strong>: 주문표를 꽂아 두는 곳입니다. <dfn tabindex="0" role="button" aria-describedby="say-openstack-5">RabbitMQ</dfn> 같은 프로그램을 사용합니다.</li>
+<li><strong>작업자</strong>: 주문표를 보고 요리하는 주방입니다.</li>
+<li><strong>데이터베이스</strong>: 어떤 주문이 어디까지 됐는지 적어 두는 장부입니다. MySQL이나 MariaDB를 사용합니다.</li>
+</ul>
+<blockquote class="q-big"><p><strong>왜 굳이 이렇게 나눠 두었을까요?</strong></p></blockquote>
+<p><u>주문받는 곳과 요리하는 곳을 나눠 두면 손님이 주방 앞에서 기다리지 않아도 되기 때문입니다.</u> VM을 만드는 데 몇 분이 걸리더라도 요청은 바로 접수가 되는 것이죠. 다음 글에서 이 구조가 그대로 나오니 기억해두시면 좋을 것 같습니다. (물론 예외도 있는데요. Keystone은 따로 작업자를 두지 않습니다.⁠<sup><a href="https://docs.openstack.org/install-guide/get-started-logical-architecture.html">[9]</a></sup>)</p>
+<h2>서비스는 어느 서버에서 돌까?</h2>
+<p>그렇다면 이 서비스들은 어디에서 돌고 있는 걸까요? OpenStack 설치 안내에 있는 예시 구성을 보면 서버를 두 가지 역할로 나누고 있습니다.⁠<sup><a href="https://docs.openstack.org/install-guide/overview.html">[2]</a></sup></p>
+<img src="/dev-blog/img/openstack-5.webp" width="1360" height="834" loading="lazy" decoding="async" alt="왼쪽 컨트롤러 노드에는 Keystone, Glance, Nova API, 데이터베이스와 큐가 있고 오른쪽 컴퓨트 노드 두 대에는 VM이 올라가 있는 그림">
+<ul>
+<li><strong>컨트롤러 <dfn tabindex="0" role="button" aria-describedby="say-openstack-6">노드</dfn></strong>: 지시하는 서버입니다. 위에서 본 서비스들의 API와 데이터베이스가 여기에 있습니다.</li>
+<li><strong>컴퓨트 노드</strong>: VM이 실제로 도는 서버입니다. 지난 글에서 알아본 KVM과 QEMU가 여기에 있습니다.</li>
+</ul>
+<p>그래서 VM을 더 많이 돌리고 싶다면 컴퓨트 노드를 늘리면 됩니다. 참고로 설치 안내에 나오는 두 대짜리 예시는 공부용 최소 구성이고 실제 운영을 위한 구성은 아닙니다.⁠<sup><a href="https://docs.openstack.org/install-guide/overview.html">[2]</a></sup></p>
+<h2>KVM과는 어떻게 연결될까?</h2>
+<p>여기서 한 가지 헷갈릴 수 있는 부분이 있는데요. <strong>OpenStack 자체는 하이퍼바이저가 아닙니다!</strong> 컴퓨트 노드마다 <code>nova-compute</code> 라는 작업자가 있고, 이 작업자가 그 서버에 있는 하이퍼바이저에게 VM을 만들라고 시키는 것입니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/install/get-started-compute.html">[4]</a></sup> 이때 기본으로 사용하는 하이퍼바이저가 바로 KVM입니다.⁠<sup><a href="https://docs.openstack.org/nova/latest/admin/configuration/hypervisor-kvm.html">[10]</a></sup></p>
+<p>지금까지 나온 이름들을 위에서 아래로 이어보면 이렇게 됩니다.</p>
+<p><strong>Nova → libvirt → QEMU → KVM → CPU</strong></p>
+<p>위쪽은 "어느 서버에 만들지"를 정하고, 아래쪽은 "그 서버에서 어떻게 돌릴지"를 맡고 있다고 보시면 됩니다.</p>
+<h2>마무리</h2>
+<p>이렇게 클라우드가 무엇인지, 그리고 OpenStack이 어떤 서비스로 이루어져 있는지에 대해서 알아봤습니다. 이제 등장인물은 모두 만나봤는데요!</p>
+<blockquote class="q-big"><p><strong>그럼 VM을 만들어 달라고 요청하면 이 서비스들은 어떤 순서로 움직이는 걸까요?</strong></p></blockquote>
+<p>다음 글 <a href="/dev-blog/openstack-vm/">OpenStack에서 VM이 만들어지기까지</a>에서 명령어 한 줄을 넣고 직접 따라가 보도록 하겠습니다.</p>
+<h2>참고한 자료</h2>
+<p>번호가 붙은 문장은 2026년 12월 29일에 아래 자료에서 확인했습니다. 비유와 예시, 말풍선의 용어 풀이는 이해를 돕기 위해 붙인 설명입니다.</p>
+<ol>
+<li><a href="https://nvlpubs.nist.gov/nistpubs/legacy/sp/nistspecialpublication800-145.pdf">NIST SP 800-145, The NIST Definition of Cloud Computing, 2011</a></li>
+<li><a href="https://docs.openstack.org/install-guide/overview.html">OpenStack 설치 안내, Overview</a></li>
+<li><a href="https://docs.openstack.org/keystone/latest/getting-started/architecture.html">Keystone 문서, Architecture</a></li>
+<li><a href="https://docs.openstack.org/nova/latest/install/get-started-compute.html">Nova 문서, Compute service overview</a></li>
+<li><a href="https://docs.openstack.org/placement/latest/">Placement 문서</a></li>
+<li><a href="https://docs.openstack.org/glance/latest/install/get-started.html">Glance 문서, Image service overview</a></li>
+<li><a href="https://docs.openstack.org/neutron/latest/admin/intro-os-networking.html">Neutron 문서, OpenStack Networking</a></li>
+<li><a href="https://docs.openstack.org/cinder/latest/">Cinder 문서</a></li>
+<li><a href="https://docs.openstack.org/install-guide/get-started-logical-architecture.html">OpenStack 설치 안내, Logical architecture</a></li>
+<li><a href="https://docs.openstack.org/nova/latest/admin/configuration/hypervisor-kvm.html">Nova 문서, KVM</a></li>
+</ol><aside class="says" aria-label="용어 풀이"><p class="say" id="say-openstack-1"><b>이미지</b>운영체제가 이미 설치된 디스크를 통째로 떠 놓은 파일입니다. 이것을 복사하면 설치 과정 없이 바로 켤 수 있습니다.</p><p class="say" id="say-openstack-2"><b>실행 환경</b>앱이 돌아가는 데 필요한 것입니다. 자바로 만든 앱이라면 자바가 설치되어 있어야 합니다.</p><p class="say" id="say-openstack-3"><b>API</b>프로그램이 다른 프로그램에 일을 부탁할 때 쓰는 정해진 방법입니다. 사람이 버튼을 누르는 대신 정해진 주소로 요청을 보냅니다.</p><p class="say" id="say-openstack-4"><b>볼륨</b>USB 외장 하드처럼 VM에 붙이는 디스크입니다. VM을 지워도 따로 남길 수 있습니다.</p><p class="say" id="say-openstack-5"><b>RabbitMQ</b>메시지 큐 프로그램 가운데 하나입니다. OpenStack 설치 안내에서 예로 드는 제품입니다.</p><p class="say" id="say-openstack-6"><b>노드</b>시스템을 이루는 서버 한 대를 부르는 말입니다.</p></aside></article><nav class="in more" aria-label="이어서 읽을 글"><h2>이어서 읽기</h2><div class="grid two"><a class="card" href="/dev-blog/openstack-vm/"><span class="pic study"><img class="still" src="/dev-blog/img/m-openstack-vm.webp" width="1440" height="900" alt=""></span><span class="txt"><small>공부 · 클라우드 기초 4편 · <time datetime="2026-12-29">2026.12.29</time></small><strong>OpenStack에서 VM이 만들어지기까지</strong><span>명령어 한 줄이 여섯 단계를 거쳐서 VM이 되는 과정을 따라가 보는 글입니다.</span></span></a><a class="card" href="/dev-blog/kvm-qemu/"><span class="pic study"><img class="still" src="/dev-blog/img/m-kvm-qemu.webp" width="1440" height="900" alt=""></span><span class="txt"><small>공부 · 클라우드 기초 2편 · <time datetime="2026-12-29">2026.12.29</time></small><strong>KVM과 QEMU</strong><span>KVM과 QEMU가 일을 어떻게 나눠서 VM 한 대를 돌리는지에 대해 정리한 글입니다.</span></span></a></div></nav></main>
+<footer><div class="in"><p>황창구리의 기록</p><a href="https://github.com/Hchanghyeon">GitHub</a></div></footer>
+<script>const POSTS = [["/dev-blog/openstack-vm/","OpenStack에서 VM이 만들어지기까지","openstack에서 vm이 만들어지기까지 명령어 한 줄이 여섯 단계를 거쳐서 vm이 되는 과정을 따라가 보는 글입니다. 공부 · 클라우드 기초 4편 클라우드 openstack 우선 주문서부터 써보기 전체 흐름 먼저 보기 1단계 인증: 토큰 받기 2단계 접수: 바로 응답하기 3단계 서버 선택: 후보 줄이기 4단계 디스크: 원본 함께 쓰기 5단계 네트워크: 포트에 연결하기 6단계 부팅: vm 켜기 만들다가 막혔다면 어디를 봐야 할까? 마무리 참고한 자료","/dev-blog/img/m-openstack-vm.webp"],["/dev-blog/openstack/","클라우드와 OpenStack","클라우드와 openstack 서버 여러 대를 묶어서 vm을 나눠 주는 클라우드의 의미와 openstack을 이루는 서비스에 대해 정리한 글입니다. 공부 · 클라우드 기초 3편 클라우드 openstack 서버가 여러 대면 무슨 일이 생길까? 클라우드란? 어디까지 내가 관리해야 할까? openstack은 어떤 서비스로 이루어져 있을까? 서비스 안쪽은 어떻게 생겼을까? 서비스는 어느 서버에서 돌까? kvm과는 어떻게 연결될까? 마무리 참고한 자료","/dev-blog/img/m-openstack.webp"],["/dev-blog/kvm-qemu/","KVM과 QEMU","kvm과 qemu kvm과 qemu가 일을 어떻게 나눠서 vm 한 대를 돌리는지에 대해 정리한 글입니다. 공부 · 클라우드 기초 2편 클라우드 가상화 컴퓨터 한 대에는 무엇이 필요할까? kvm 없이 qemu만 쓰면 어떻게 될까? vm은 어떻게 동작할까? 실제로는 어떤 함수를 호출할까? 리눅스가 보기에 vm은 프로세스 하나 메모리 주소는 왜 두 번 찾아야 할까? 장치는 어떻게 빠르게 만들까? virtio 직접 확인해보기 마무리 참고한 자료","/dev-blog/img/m-kvm-qemu.webp"],["/dev-blog/hypervisor/","가상화와 하이퍼바이저","가상화와 하이퍼바이저 서버 한 대를 여러 대처럼 나눠 쓰는 방법과 그 일을 하는 하이퍼바이저의 원리에 대해 정리한 글입니다. 공부 · 클라우드 기초 1편 클라우드 가상화 왜 서버를 나눠 쓸까? 아파트로 생각해보기 좋은 하이퍼바이저의 조건 위험한 순간에만 끼어드는 방법: 트랩 그런데 x86에서는 왜 안 됐을까? 해결 방법 1. 실행하기 전에 고쳐 두기 2. 게스트 os가 직접 부탁하게 하기 3. cpu를 고치기 type 1과 type 2 마무리 참고한 자료","/dev-blog/img/m-hypervisor.webp"],["/dev-blog/15/","중심 좌표로부터 특정 거리에 속하는 데이터 불러오기","중심 좌표로부터 특정 거리에 속하는 데이터 불러오기 특정 중심 좌표로부터 특정 거리에 속하는 게스트 모집 글 불러오기 개발 pickple 성능개선 mysql 공간 자료형 공간 인덱스 하버사인 백엔드 batchsize 1. 기능 1.1 두 좌표 사이의 거리 구하기 - 피타고라스 공식 1.2 두 좌표 사이의 거리 구하기 - 하버사인 공식 2. 성능 테스트 및 개선 2.1 mysql point 자료형 사용하기 2.2 fetch join을 통한 lazy loading n+1 문제 방지 2.3 batch size 조절을 통한 n+1 문제 방지 2.4 성능 개선 후기 기타","/dev-blog/img/m-15.webp"],["/dev-blog/20s-review/","개발자가 되기 전 나의 10년 회고록","개발자가 되기 전 나의 10년 회고록 19살 때부터 29살까지 개발자가 되기 이전 나의 10년 회고록 회고 회고 성장일기 고등학생 시절 기능 경기 대회 취업 준비 대기업 합격 고졸 황그래 사원 회사 생활 시작 군 휴직, 그리고 복직 개발자가 되고 싶다 퇴사 새로운 시작, 대학으로 다양한 경험 컴퓨터공학부 근로 장학생 과 1등을 하다 전공 튜터링 전공 동아리 회장 한국전자전 졸업 작품 전시 컴퓨터공학부 조교 졸업 취업 준비 프로그래머스 백엔드 데브코스 지원 과정 교육 기간 피어 리뷰 pre팀(6명) new팀(4명) 배운 점 현재의 나 마지막으로","/dev-blog/img/m-20s-review.webp"],["/dev-blog/5/","공연 예매시 발생하는 좌석 동시성 문제 해결하기","공연 예매시 발생하는 좌석 동시성 문제 해결하기 프로그래머스 백엔드 데브코스 프로젝트를 진행하며 겪은 동시성 문제를 해결하는 내용에 대한 글입니다. 개발 트러블 슈팅 1. 문제 2. 왜 이런일이 발생되는 걸까? 3. 해결 방법 3.1 낙관적 락 3.2 비관적 락 3.3 redis를 활용한 분산 락(pub - sub) 4. ngrinder를 활용한 락 종류 별 성능 테스트 4.1 낙관적 락 4.2 비관적 락 4.3 redis를 활용한 분산 락 4.4 락 종류 별 비교 4.5 결론 5. 트러블 슈팅 5.1 트랜잭션 안에 좌석 수를 감소시키는 로직에만 낙관적 락 적용해보기","/dev-blog/img/m-5.webp"],["/dev-blog/4/","서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법","서버 접속이 안 될 때 해볼 수 있는 tcpdump를 이용한 트러블 슈팅 방법 기본적인 네트워크와 클라이언트에서 서버로 접속이 되지 않을 때 해볼 수 있는 트러블 슈팅 방법을 적은 글입니다. 개발 트러블 슈팅 트러블 슈팅을 위한 배경 지식 기본적인 네트워크 환경 ip가 포함된 네트워크 환경 3way handshake tcpdump 예제 클라이언트에서 정상적으로 서버에 접속되는 경우 클라이언트에서 정상적으로 서버에 접속되지 않는 경우 마지막으로 번외","/dev-blog/img/m-4.webp"]];</script><script src="/dev-blog/app.js"></script><script>mark('post-openstack')</script></body></html>

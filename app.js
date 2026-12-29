@@ -22,6 +22,23 @@ document.querySelectorAll('.yb-code button').forEach(b => b.onclick = async () =
   top.querySelector('a').addEventListener('click', e => { if (document.documentElement.dataset.at === 'home' || document.body.dataset.at === 'home') { e.preventDefault(); scrollTo({ top: 0, behavior: 'smooth' }); } });
   const roll = () => { const y = Math.max(0, scrollY); if (Math.abs(y - was) < 6 && y > 8) return; top.classList.toggle('away', y > was && y > 120); top.classList.toggle('lift', y > 8); was = y; };
   addEventListener('scroll', roll, { passive: true }); roll(); }
+// 용어 말풍선: 넓으면 오른쪽 여백에 용어와 나란히, 좁으면 누른 용어 바로 아래에. 겹치면 아래로 민다
+document.querySelectorAll('.has-say').forEach(art => {
+  const pair = [...art.querySelectorAll('dfn')].map(t => [t, document.getElementById(t.getAttribute('aria-describedby'))]), px = v => Math.round(v) + 'px';
+  const shut = () => art.querySelectorAll('.hit').forEach(x => x.classList.remove('hit'));
+  const place = () => {
+    if (!art.offsetWidth) return; const wide = art.clientWidth >= 1000, box = art.getBoundingClientRect(); let low = 0;
+    art.classList.add('on'); art.classList.toggle('wide', wide); if (!wide) return;
+    for (const [t, s] of pair) { const r = t.getClientRects()[0], y = r.top - box.top, top = Math.max(y - 16, low); s.style.top = px(top); s.style.setProperty('--tail', px(Math.max(14, Math.min(s.offsetHeight - 32, y - top + r.height / 2 - 8)))); low = top + s.offsetHeight + 14; }
+  };
+  const open = (t, s) => { shut(); t.classList.add('hit'); s.classList.add('hit'); if (art.classList.contains('wide')) return; const r = [...t.getClientRects()].pop(), box = art.getBoundingClientRect(); s.style.top = px(r.bottom - box.top + 12); s.style.setProperty('--tail', px(Math.max(14, Math.min(s.offsetWidth - 34, r.left + Math.min(r.width, 60) / 2 - box.left - 28)))); };
+  for (const [t, s] of pair) {
+    t.onpointerenter = e => { if (e.pointerType === 'mouse') open(t, s); }; t.onpointerleave = e => { if (e.pointerType === 'mouse') shut(); };
+    t.onfocus = () => open(t, s); t.onblur = shut; t.onclick = () => open(t, s); s.onpointerenter = () => { if (art.classList.contains('wide')) open(t, s); }; s.onpointerleave = () => { if (art.classList.contains('wide')) shut(); };
+  }
+  art.addEventListener('click', e => { if (!e.target.closest('dfn') && !(art.classList.contains('wide') && e.target.closest('.say'))) shut(); }); addEventListener('keydown', e => { if (e.key === 'Escape') shut(); });
+  new ResizeObserver(place).observe(art); document.fonts.ready.then(place); art.querySelectorAll('img').forEach(i => i.addEventListener('load', place));
+});
 // 글 그림은 화면에 보일 때만 움직인다
 if (!matchMedia('(prefers-reduced-motion:reduce)').matches) {
   const seen = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) e.target.play().catch(() => {}); else e.target.pause(); }), { threshold: .35 });
