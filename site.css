@@ -55,9 +55,12 @@ h2{font-size:27px;line-height:1.35}
 #menu .item{display:grid;grid-template-columns:72px minmax(0,1fr);gap:14px;align-items:center;padding:8px 12px;border-radius:12px;font-size:15px;line-height:1.45;font-weight:600;text-decoration:none}
 #menu .item:hover{background:var(--soft)}#menu .item[aria-current]{color:var(--copper);font-weight:800}
 #menu .item :is(img,svg){width:72px;height:45px;border-radius:8px;object-fit:cover;background:var(--tile);filter:brightness(var(--film))}
-#menu .item span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;grid-column:2}
+#menu .item>span,#menu .item>div>span:first-child{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;grid-column:2}
 #menu .rest{display:block;padding:10px 12px;color:var(--dim);font-size:14px;font-weight:700;text-underline-offset:4px}#found p{padding:16px 12px;color:var(--dim)}
 #menu .links{display:flex;gap:4px;margin:0;padding:10px 16px max(14px,env(safe-area-inset-bottom))}#menu .links a{padding:10px 12px;color:var(--dim);font-size:15px;font-weight:600;text-decoration:none}#menu .links a:is(:hover,[aria-current]){color:var(--copper)}
+#menu .item>div{grid-column:2;min-width:0}#menu .item .tags{margin-top:5px}
+/* 찾는 말과 맞는 태그. 누르면 그 태그의 글만 남고, 한 번 더 누르면 풀린다 */
+#menu .picks{display:flex;flex-wrap:wrap;gap:6px;padding:10px 12px 12px}#menu .picks button{padding:6px 11px;border:0;border-radius:var(--r-s);background:var(--soft);color:var(--ink);font:600 14px/1.5 var(--sans);letter-spacing:-.01em;cursor:pointer;transition:background var(--fast)}#menu .picks button:hover{background:var(--rail)}#menu .picks button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 footer{margin-top:112px;color:var(--dim);font-size:15px}
 footer .in{display:flex;justify-content:space-between;align-items:center;gap:16px;padding-block:0 48px}
 footer a{padding-block:10px;font-weight:600;text-underline-offset:4px}
@@ -197,12 +200,12 @@ ol.rows a{display:grid;grid-template-columns:24px 72px minmax(0,1fr);gap:14px;al
 ol.rows a:hover{background:var(--soft)}.belt ol.rows a:hover{background:var(--bg)}
 ol.rows .num{font-size:15px;line-height:1.5;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 ol.rows a>:is(img,svg){width:72px;height:45px;border-radius:var(--r-s);object-fit:cover;background:var(--tile);filter:brightness(var(--film))}ol.rows svg:empty{background:color-mix(in srgb,var(--ink) 6%,transparent);filter:none}
-/* 글 자리는 늘 두 줄 높이다. 제목이 한 줄이면 설명이 함께 보이고, 두 줄이면 설명은 옆으로 밀려나 가려진다. 그래서 두 열의 줄이 나란하다 */
-ol.rows .what{display:flex;flex-flow:column wrap;justify-content:center;height:50px;overflow:hidden}
+/* 글 자리는 늘 세 줄 높이다(제목 두 줄 + 태그 한 줄). 그래서 두 열의 줄이 나란하다 */
+ol.rows .what{display:flex;flex-direction:column;justify-content:center;min-height:78px}
 ol.rows strong{display:-webkit-box;width:100%;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:var(--ink);font-size:17px;line-height:25px;font-weight:700;letter-spacing:-.02em;text-wrap:balance}
-ol.rows .what>span{width:100%;overflow:hidden;font-size:14px;line-height:22px;white-space:nowrap;text-overflow:ellipsis}
+ol.rows .tags{margin-top:4px}
 @media(max-width:980px){ol.rows{columns:auto}}
-@media(max-width:760px){ol.rows a{gap:12px}ol.rows strong{font-size:16px}ol.rows .what>span{display:none}}
+@media(max-width:760px){ol.rows a{gap:12px}ol.rows strong{font-size:16px}ol.rows .what{height:auto;min-height:49px}}
 @media(max-width:340px){ol.rows .what{height:auto}ol.rows strong{-webkit-line-clamp:3}}
 /* 읽은 글 표시: 스크립트가 data-read 링크의 제목 끝에 붙인다. 다른 부품에서도 그대로 쓴다 */
 [data-read] .seen{display:inline-block;margin-left:5px;vertical-align:-3px;color:var(--dim)}[data-read] .seen .ico{width:18px;height:18px;stroke-width:2.4}
@@ -218,6 +221,15 @@ ol.rows .what>span{width:100%;overflow:hidden;font-size:14px;line-height:22px;wh
 .topics>div{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;align-items:start}.topics .chips{grid-column:span 2;margin-block:0}
 .topics :is(h2,h3){font-size:17px;line-height:44px;letter-spacing:-.02em}
 @media(max-width:760px){.topics{gap:18px}.topics>div{grid-template-columns:minmax(0,1fr);gap:2px}.topics .chips{grid-column:auto}}
+/* 태그: 이 글이 무슨 기술을 다루는지 작은 네모로. 목록과 카드의 span.tags>i 는 보기만 하고, 글 머리의 ul.tags>li>a 는 누르면 같은 기술의 글을 찾는다 */
+span.tags,.txt span.tags{display:flex;flex-wrap:wrap;gap:5px}
+.tags i{flex:none;padding:2px 8px;border-radius:6px;background:var(--soft);color:var(--text);font-style:normal;font-size:13px;line-height:20px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;transition:background var(--fast)}
+.belt .tags i{background:var(--bg)}a:hover .tags i{background:var(--rail)}.belt a:hover .tags i{background:var(--soft)}
+.txt span.tags{margin-top:10px}
+ul.tags{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 0;padding:0;list-style:none}
+.top.post ul.tags a,ul.tags a{display:block;padding:5px 11px;border-radius:var(--r-s);background:var(--soft);color:var(--ink);font-size:14px;line-height:1.5;font-weight:600;letter-spacing:-.01em;text-decoration:none;transition:background var(--fast)}
+ul.tags a:hover{background:var(--rail)}
+@media(pointer:coarse){ul.tags{gap:8px}.top.post ul.tags a,ul.tags a{padding-block:8px}}
 /* 글 머리 */
 .top .in{padding-block:132px 0}
 .top h1{font-size:clamp(34px,4.600vw,50px);line-height:1.25;letter-spacing:-.04em}

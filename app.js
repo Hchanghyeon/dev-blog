@@ -23,14 +23,23 @@ const menu = $('#menu');
 $('#open').onclick = () => { menu.showModal(); $('#close').focus(); };
 $('#close').onclick = () => menu.close();
 menu.onclick = e => { if (e.target === menu || e.target.closest('a')) menu.close(); };
-$('#q').oninput = e => { // 찾는 동안에는 목록 자리에 결과만 보인다
-  const words = e.target.value.trim().toLowerCase().split(/\s+/).filter(Boolean), found = $('#found');
-  const hit = words.length ? POSTS.filter(p => words.every(w => p[2].includes(w))) : [];
-  menu.querySelector('nav').hidden = words.length > 0; menu.querySelector('.list').scrollTop = 0;
-  found.replaceChildren(...hit.map(([href, title, , pic]) => { const a = document.createElement('a'), s = document.createElement('span'); a.className = 'item'; a.href = href; s.textContent = title;
-    if (pic) { const i = new Image(72, 45); i.src = pic; i.alt = ''; a.append(i); } a.append(s); return a; }));
-  if (words.length && !hit.length) { const p = document.createElement('p'); p.textContent = '찾은 글이 없어요'; found.append(p); }
+// 찾는 동안에는 목록 자리에 결과만 보인다. 맞는 태그를 먼저 보여 주고, #태그 로 적으면 그 태그가 붙은 글만 찾는다
+const flat = s => s.toLowerCase().replace(/\s+/g, ''), el = (name, cls, text) => { const e = document.createElement(name); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+const every = [...new Set(POSTS.flatMap(p => p[4]))], look = text => { $('#q').value = text; $('#q').dispatchEvent(new Event('input')); };
+$('#q').oninput = e => {
+  const text = e.target.value.trim(), only = text[0] === '#', key = flat(only ? text.slice(1) : text), words = text.toLowerCase().split(/\s+/).filter(Boolean), found = $('#found');
+  const exact = every.find(t => flat(t) === key), near = key ? every.filter(t => flat(t).includes(key)).sort((a, b) => flat(a).indexOf(key) - flat(b).indexOf(key) || a.length - b.length) : [];
+  const tagged = p => p[4].some(t => only && exact ? t === exact : flat(t).includes(key));
+  const hit = !text ? [] : only ? (key ? POSTS.filter(tagged) : []) : POSTS.filter(p => tagged(p) || words.every(w => p[2].includes(w))).sort((a, b) => tagged(b) - tagged(a));
+  menu.querySelector('nav').hidden = !!text; menu.querySelector('.list').scrollTop = 0; found.replaceChildren();
+  const offer = only && exact ? [exact] : only && !key ? every.map(t => [t, POSTS.filter(p => p[4].includes(t)).length]).sort((a, b) => b[1] - a[1]).slice(0, 16).map(t => t[0]) : near.slice(0, 8);
+  if (text && offer.length) { const box = el('div', 'tags picks'); box.setAttribute('role', 'group'); box.setAttribute('aria-label', '태그'); for (const t of offer) { const b = el('button', '', t), on = only && t === exact; b.type = 'button'; b.setAttribute('aria-pressed', on); b.onclick = () => { look(on ? '' : '#' + t); $('#q').focus(); }; box.append(b); } found.append(box); }
+  for (const [href, title, , pic, tags] of hit) { const a = el('a', 'item'), t = el('span', 'tags'); a.href = href; if (pic) { const i = new Image(72, 45); i.src = pic; i.alt = ''; a.append(i); } const what = el('div'); what.append(el('span', '', title)); t.append(...tags.map(x => el('i', '', x))); if (tags.length) what.append(t); a.append(what); found.append(a); }
+  if (text && !hit.length && !(only && !key)) found.append(el('p', '', '찾은 글이 없어요'));
 };
+// 글 머리의 태그를 누르면 그 기술로 찾은 결과를 메뉴에서 보여 준다. 그 태그가 이 글뿐이면 제목과 소제목에 나오는 글까지 찾는다
+document.addEventListener('click', e => { const a = e.target.closest?.('a[data-find]'); if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); $('#open').click(); const t = a.dataset.find; look((POSTS.filter(p => p[4].includes(t)).length > 1 ? '#' : '') + t); });
+menu.addEventListener('close', () => { if ($('#q').value) look(''); });
 }
 // 본문으로 건너뛰기: 주소의 # 은 그대로 두고 초점만 옮긴다. 미리보기에는 화면이 여럿 있으니 지금 보이는 것을 찾는다
 document.querySelectorAll('.skip').forEach(a => a.addEventListener('click', e => {
