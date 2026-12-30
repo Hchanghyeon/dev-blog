@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ko"><head><meta charset="utf-8"><title>없는 주소 | 황창구리의 기록</title><meta name="robots" content="noindex">
+<html lang="ko" data-talk="https://comments.service-factory.kr"><head><meta charset="utf-8"><title>없는 주소 | 황창구리의 기록</title><meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="개발, 회고, 공부 기록">
 <script>try { const t = localStorage.getItem('mode'); if (t) document.documentElement.dataset.theme = t; } catch {}
 const glide = (to, list, view = document) => { const seen = e => { const r = e.getBoundingClientRect(); return r.width && r.bottom > 0 && r.top < innerHeight; }, card = [...view.querySelectorAll('.card,ol.rows a')].filter(a => a.getAttribute('href') === to).map(a => a.querySelector('.pic') || a.querySelector('img')).find(seen), head = [...view.querySelectorAll('.top.post .in > :last-child')].find(seen), e = list ? card || head : head || card; if (e) e.style.viewTransitionName = 'pic'; return e; };
