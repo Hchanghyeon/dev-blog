@@ -194,19 +194,19 @@ footer a{padding-block:10px;font-weight:600;text-underline-offset:4px}
 @media(max-width:760px){.shelf{grid-template-columns:minmax(0,1fr)}.shelf li{grid-row:auto;grid-template:auto/136px minmax(0,1fr);column-gap:16px}.shelf li>div{display:block}.shelf li>img{margin:0}.shelf :is(h1,h2,h3){font-size:19px}
 .shelf.is-head{grid-template-columns:minmax(0,1fr) 112px;gap:16px;align-items:start}.shelf.is-head>div{grid-column:auto}.shelf.is-head :is(h1,h2,h3){font-size:23px}.shelf.is-head p{font-size:15px}}
 /* 번호 목록: 연재 글이 많을 때 촘촘하게. 넓으면 두 열(왼쪽 열부터 채운다), 좁으면 한 열. 이력(.cv)이 쓰는 ul.rows 와 섞이지 않게 ol 에만 건다 */
-ol.rows{margin:10px -12px 0;padding:0;list-style:none;columns:2;column-gap:24px}
-ol.rows li{break-inside:avoid}
-ol.rows a{display:grid;grid-template-columns:24px 72px minmax(0,1fr);gap:14px;align-items:center;min-height:66px;padding:8px 12px;border-radius:var(--r);color:var(--dim);text-decoration:none;transition:background var(--fast)}
+ol.rows{margin:10px -12px 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(var(--n),auto);grid-auto-flow:column;gap:6px 24px}
+ol.rows a{display:grid;grid-template-columns:24px 72px minmax(0,1fr);gap:14px;align-items:start;padding:12px;border-radius:var(--r);color:var(--dim);text-decoration:none;transition:background var(--fast)}
 ol.rows a:hover{background:var(--soft)}.belt ol.rows a:hover{background:var(--bg)}
 ol.rows .num{font-size:15px;line-height:1.5;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 ol.rows a>:is(img,svg){width:72px;height:45px;border-radius:var(--r-s);object-fit:cover;background:var(--tile);filter:brightness(var(--film))}ol.rows svg:empty{background:color-mix(in srgb,var(--ink) 6%,transparent);filter:none}
-/* 글 자리는 늘 세 줄 높이다(제목 두 줄 + 태그 한 줄). 그래서 두 열의 줄이 나란하다 */
-ol.rows .what{display:flex;flex-direction:column;justify-content:center;min-height:78px}
+/* 제목 · 요약 · 태그 순서. 두 열의 줄은 grid 가 맞춘다(--n 은 한 열에 들어갈 줄 수) */
+ol.rows .what{display:block;min-width:0}
+ol.rows .sum{display:block;margin-top:4px;overflow:hidden;font-size:14px;line-height:22px;white-space:nowrap;text-overflow:ellipsis}
 ol.rows strong{display:-webkit-box;width:100%;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:var(--ink);font-size:17px;line-height:25px;font-weight:700;letter-spacing:-.02em;text-wrap:balance}
-ol.rows .tags{margin-top:4px}
-@media(max-width:980px){ol.rows{columns:auto}}
-@media(max-width:760px){ol.rows a{gap:12px}ol.rows strong{font-size:16px}ol.rows .what{height:auto;min-height:49px}}
-@media(max-width:340px){ol.rows .what{height:auto}ol.rows strong{-webkit-line-clamp:3}}
+ol.rows .tags{margin-top:8px}
+@media(max-width:980px){ol.rows{grid-template:none;grid-auto-flow:row}}
+@media(max-width:760px){ol.rows a{gap:0 12px;grid-template-columns:24px 72px minmax(0,1fr)}ol.rows .what{display:contents}ol.rows strong{align-self:center;font-size:16px;line-height:24px}ol.rows .num{align-self:center}ol.rows img,ol.rows svg:empty{align-self:center}ol.rows :is(.sum,.tags){grid-column:2/-1}ol.rows .sum{margin-top:8px}}
+@media(max-width:340px){ol.rows strong{-webkit-line-clamp:3}}
 /* 읽은 글 표시: 스크립트가 data-read 링크의 제목 끝에 붙인다. 다른 부품에서도 그대로 쓴다 */
 [data-read] .seen{display:inline-block;margin-left:5px;vertical-align:-3px;color:var(--dim)}[data-read] .seen .ico{width:18px;height:18px;stroke-width:2.4}
 /* 고르기 칩: 이름과 개수. 고른 것은 까만 바탕. 폰에서는 화면 끝까지 이어지고 옆으로 밀어 본다 */
