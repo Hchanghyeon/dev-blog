@@ -422,6 +422,9 @@ ul.tags a:hover{background:var(--rail)}
 .talk-list .said .refs-t{margin-top:4px;color:var(--dim);font-size:14px;font-weight:700}.talk-list .said .refs{display:grid;gap:6px;margin:-6px 0 0;padding:0 0 0 20px;list-style:decimal;color:var(--dim);font-size:14px;line-height:1.55}.talk-list .refs li{display:list-item}.refs a{color:var(--text);font-weight:600;text-underline-offset:3px;overflow-wrap:anywhere}.refs small{margin-left:6px;font-size:13px}
 .talk-list .acts{display:flex;gap:4px;margin:4px 0 0 -10px}.acts button{min-height:36px;padding:0 10px;border:0;border-radius:var(--r-s);background:none;color:var(--dim);font:700 14px/1 var(--sans);cursor:pointer}.acts button:hover{background:var(--soft);color:var(--ink)}
 .talk-list .talk-form{margin-top:12px}.talk-form.is-own .low{min-height:44px;padding:0 56px 6px 10px}.talk-form.is-own .ask{position:static;display:inline-flex;gap:8px;align-items:center;width:auto;height:40px;padding:0 8px;overflow:visible;clip-path:none;color:var(--text);font-size:15px;font-weight:600;cursor:pointer}.talk-form .ask input{width:18px;height:18px;accent-color:var(--ink)}
+/* 긴 댓글 접기 */
+.is-cut{max-height:10.2em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 60%,transparent);mask-image:linear-gradient(#000 60%,transparent)}.said.is-cut{max-height:163px}
+.more-of{display:block;min-height:40px;margin:0 0 0 -10px;padding:0 10px;border:0;border-radius:var(--r-s);background:none;color:var(--ink);font:700 14px/1 var(--sans);cursor:pointer}.more-of:hover{background:var(--soft)}.talk-list .more-of+.acts{margin-top:-4px}.talk-box .talk-list li{scroll-margin-top:64px}
 /* 글 입력: 이름표 · 칸 · 도움말 · 오류. 칸은 옅은 바탕이고, 초점이 오면 까만 테두리 2px */
 .field{display:grid;gap:8px}.field+.field{margin-top:24px}
 .field label{color:var(--ink);font-size:15px;line-height:1.5;font-weight:700}.field label small{margin-left:4px;color:var(--dim);font-size:14px;font-weight:600}

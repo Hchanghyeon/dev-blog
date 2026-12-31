@@ -194,6 +194,9 @@ document.querySelectorAll('.talk[data-post]').forEach(box => {
     for (const { n, at, from: f } of nodes) { if (!r.intersectsNode(n)) continue; const a = n === r.startContainer ? r.startOffset : 0, b = n === r.endContainer ? r.endOffset : n.data.length, i = at.findIndex(x => x >= a), j = at.findLastIndex(x => x < b); if (i < 0 || j < i) continue; if (from < 0) from = f + i; to = f + j + 1; quote += (was && was !== block(n) ? ' ' : '') + n.data.slice(a, b); was = block(n); }
     quote = quote.replace(/\s+/g, ' ').trim(); if (from < 0 || to - from < 2 || [...quote].length > 300) return null; return { quote, pre: text.slice(Math.max(0, from - 30), from), post: text.slice(to, to + 30), at: [from, to], rect: [...r.getClientRects()].at(-1) || r.getBoundingClientRect() }; };
 
+  // 긴 댓글은 앞의 여섯 줄만 보인다. 펼친 것은 다시 그려도 펼쳐 둔다
+  const wide = new Set([+/^#c-(\d+)$/.exec(location.hash)?.[1]]);
+  const fold = (e, c) => { const b = el('button', 'more-of'), set = on => { on ? wide.add(c.id) : wide.delete(c.id); e.classList.toggle('is-cut', !on); b.textContent = on ? '접기' : '더 보기'; b.ariaExpanded = String(on); }; b.onclick = () => { const on = e.classList.contains('is-cut'); set(on); if (!on) { const li = b.closest('li'), top = li.getBoundingClientRect().top; if (top < 80 || card?.contains(li) && top < card.getBoundingClientRect().top + 60) li.scrollIntoView({ block: 'start', behavior: 'instant' }); } }; e.addEventListener('focusin', () => { if (e.classList.contains('is-cut')) set(true); }); set(wide.has(c.id)); return b; };
   /* 댓글 하나 */
   const kids = id => all.filter(c => c.parent === id);
   const item = (c, inBox) => { const li = el('li', c.owner ? 'is-owner' : ''); if (!inBox) li.id = 'c-' + c.id; const main = el('div', 'what');
@@ -201,7 +204,7 @@ document.querySelectorAll('.talk[data-post]').forEach(box => {
     else { const head = el('header'); head.append(el('b', '', c.ai ? 'AI 답변' : c.name)); if (c.owner) head.append(el('span', 'me', '글쓴이')); head.append(when(c));
       if (c.owner || c.ai ? mine : !mine) { const b = el('button', 'talk-act'); b.innerHTML = TRASH; b.setAttribute('aria-label', `${c.ai ? 'AI 답변' : c.name + '의 댓글'} 지우기`); b.onclick = () => dropForm(main, c); head.append(b); } main.append(head);
       if (c.quote && !inBox) { const spot = spots.find(s => s.ids.includes(c.id)), at = el(spot ? 'button' : 'p', 'at'); at.append(el('span', '', c.quote)); if (spot) { at.title = '글에서 보기'; at.onclick = () => go(spot); } else at.append(el('small', '', '글을 고치면서 바뀐 문장이에요')); main.append(at); }
-      main.append(c.ai ? rich(c) : el('p', '', c.text)); li.append(faceOf(c), main);
+      const said = c.ai ? rich(c) : el('p', '', c.text); main.append(said); if ([...c.text].length > 320 || c.text.split('\n').length > 9) main.append(fold(said, c)); li.append(faceOf(c), main);
       if (c.ask === 'wait') { const w = el('p', 'asking', 'AI가 자료를 찾고 있어요. 몇 분 걸려요'); w.setAttribute('role', 'status'); main.append(w); } else if (c.ask === 'fail') main.append(el('p', 'asking is-off', 'AI가 답을 찾지 못했어요'));
       if (mine) { const acts = el('div', 'acts'), act = (t, f) => { const b = el('button', '', t); b.onclick = f; acts.append(b); }; if (!c.parent && !inBox) act('답글', () => { const had = main.querySelector(':scope>.talk-form'); if (had) return had.remove(); const f = form(null, c.id); main.append(f); f.querySelector('textarea').focus(); });
         if (c.owner && canAsk && c.ask !== 'wait' && !all.some(x => x.ai && x.parent === (c.parent || c.id) && x.id > c.id)) act(c.ask ? '다시 물어보기' : 'AI에게 물어보기', async e => { e.target.disabled = true; try { await call(`/v1/comments/${c.id}/ask`, {}); await load(); again(); } catch (x) { e.target.textContent = x.message; } }); if (acts.children.length) main.append(acts); } }
