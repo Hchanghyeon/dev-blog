@@ -298,6 +298,23 @@ ul.tags a:hover{background:var(--rail)}
 .yb-code.is-term figcaption>span{box-shadow:none;background:none}.yb-code.is-term pre{padding-left:18px}.yb-code.is-term .l::before{content:none}
 .yb-code .k{color:#E0946F}.yb-code .s{color:#7DBB85}.yb-code .n{color:#3DBBC7}.yb-code .a{color:#C2BC68}.yb-code .t{color:#A9CBE0}.yb-code .f{color:#6DB3F7}.yb-code .p{color:#CE8AC5}.yb-code .c{color:#8C9097}
 @media(max-width:600px){.yb-code .l::before{width:38px;margin-right:10px;padding-right:9px}}
+/* 값 상자: 데이터그립의 결과 창. 왼쪽에 줄 번호, 위에 칸 이름, 칸마다 얇은 선. 숫자는 오른쪽으로 맞춘다 */
+.is-grid .cells{flex:none;width:15px;height:13px;border:1.5px solid #6C9DF5;border-radius:2.5px;background:linear-gradient(#6C9DF5 0 0) 0 2.6px/100% 1.5px no-repeat,linear-gradient(#6C9DF5 0 0) 3.8px 0/1.5px 100% no-repeat}
+.is-grid .pane{overflow-x:auto;padding-bottom:0;scrollbar-width:thin;scrollbar-color:#4D5157 #0000}
+.is-grid .cap{margin:0;padding:12px 16px 10px;color:#A8ADB6;font:600 13.5px/1.4 var(--sans)}.is-grid table+.cap,.is-grid pre+.cap{padding-top:18px}.is-grid table+table,.is-grid table+pre,.is-grid pre+table{margin-top:14px}
+.yb-prose .is-grid table{width:max-content;min-width:100%;margin-bottom:0;border-collapse:separate;border-spacing:0;font:500 14.5px/1.5 var(--sans);font-variant-numeric:tabular-nums}
+.yb-prose .is-grid :is(th,td){padding:7px 20px 7px 16px;border-radius:0;border-right:1px solid #313438;border-bottom:1px solid #313438;background:none;color:#CED0D6;white-space:nowrap;vertical-align:top;text-align:left}
+.yb-prose .is-grid tr>:last-child{border-right:0}.yb-prose .is-grid table:last-child tr:last-child>*{border-bottom:0}
+.yb-prose .is-grid thead>tr>*{background:#2B2D30;border-color:#3C3F44;color:#DFE1E5;font-weight:700}
+.yb-prose .is-grid tr>:nth-last-child(2){border-right-color:#313438}.yb-prose .is-grid .z{width:100%;padding:0}
+.yb-prose .is-grid .r{text-align:right}.yb-prose .is-grid .nil{color:#7A7F87;font-style:italic}
+.yb-prose .is-grid .n{position:sticky;left:0;z-index:1;width:1px;min-width:42px;padding:7px 10px;background:#2B2D30;border-color:#3C3F44;color:#7A7F87;font-weight:500;font-size:13px;line-height:21.75px;text-align:right;user-select:none}
+.yb-prose .is-grid tbody tr:hover>td:not(.n){background:#26282E}
+.yb-prose .is-grid :is(table,pre)+table:not(:has(thead)) tr:first-child>*{border-top:1px solid #313438}
+.is-grid pre{padding:10px 16px 14px}
+.yb-prose .is-grid tr:has(+.go)>*{border-bottom-color:#0000}.yb-prose .is-grid tr:has(+.go)>:not(.z){padding-bottom:1px}.yb-prose .is-grid .go>:not(.z){padding-top:1px}   /* 첫 칸이 빈 줄은 윗줄에 이어진다 */
+.yb-prose .is-grid .r{padding-left:28px;padding-right:16px}
+@media(max-width:600px){.yb-prose .is-grid :is(th,td){padding:7px 11px}.yb-prose .is-grid .r{padding-left:11px;padding-right:11px}.yb-prose .is-grid .n{min-width:32px;padding:7px 8px}.yb-prose .is-grid .z{padding:0}}
 /* 공부 글: 중요한 문장은 구리색 밑줄, 용어는 점선 밑줄과 말풍선 */
 .yb-prose u{color:var(--ink);font-weight:600;text-decoration:none;padding-bottom:.1em;background:linear-gradient(var(--pen),var(--pen)) 0 100%/100% .26em no-repeat;-webkit-box-decoration-break:clone;box-decoration-break:clone}
 .yb-prose dfn{font-style:normal;color:var(--ink);text-decoration:underline dotted 2px var(--accent);text-underline-offset:5px;cursor:help;border-radius:4px}.yb-prose dfn.hit{background:var(--mark)}

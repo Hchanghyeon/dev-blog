@@ -118,7 +118,8 @@ document.querySelectorAll('.chips').forEach(box => {
   });
 });
 document.querySelectorAll('.yb-code button').forEach(b => b.onclick = async () => {
-  const text = [...b.closest('.yb-code').querySelectorAll('.l')].map(l => l.textContent).join('\n');
+  const box = b.closest('.yb-code'), cell = c => c.innerHTML.replace(/<br>/g, ' ').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  const text = (box.classList.contains('is-grid') ? [...box.querySelectorAll('.cap, tr, pre')].map(l => l.tagName === 'TR' ? [...l.children].slice(1, -1).map(cell).join('\t') : l.textContent) : [...box.querySelectorAll('.l')].map(l => l.textContent)).join('\n');
   try { await navigator.clipboard.writeText(text); b.textContent = '복사됨'; } catch { b.textContent = '복사 안 됨'; }
   setTimeout(() => b.textContent = '복사', 1600);
 });
