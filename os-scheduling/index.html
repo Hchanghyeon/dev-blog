@@ -110,7 +110,7 @@ if (spelled) { const r = document.documentElement; r.dataset.spell = 'wait'; ['x
 <p>내 컨테이너도 그런지 보려면 컨테이너 안에서 <code>cat /sys/fs/cgroup/cpu.stat</code>을 쳐 보세요(cgroup v2 기준). <code>nr_throttled</code>가 스로틀링이 걸린 횟수, <code>throttled_usec</code>이 그동안 멈춰 있던 시간입니다.⁠<sup><a href="https://docs.kernel.org/admin-guide/cgroup-v2.html">[23]</a></sup> CPU 사용률은 낮은데 이 숫자가 계속 는다면 한도를 의심해 보세요.</p>
 <h2 id="os-scheduling-6">마무리</h2>
 <p>코어 2개로 스레드 200개를 감당할 수 있는 것은 대부분의 스레드가 CPU가 아니라 응답을 기다리고 있기 때문입니다. 준비 큐에 있는 스레드끼리는 CPU를 조금씩 나눠 쓰고, 다음 차례는 커널의 스케줄러가 <strong>지금까지 CPU 시간을 얼마나 받았는지</strong>와 <strong>가상 데드라인</strong>을 보고 고릅니다. 그래서 계산이 많은 서버라면 스레드 수보다 코어 수와 CPU 한도를 먼저 봐야 합니다.</p>
-<p>그런데 이상한 점이 있습니다. 민지의 스레드가 코어를 잡고 계산하는 동안에는 운영체제도 그 코어를 쓸 수 없습니다. 그럼 "시간이 다 됐으니 비켜 주세요"라는 말은 누가 하는 걸까요? 반대로 프로그램은 운영체제에 어떻게 일을 요청할까요? <a href="/dev-blog/os-syscall/">다음 글</a>에서는 프로그램이 커널에 일을 요청하는 방법과, 커널이 실행 중인 스레드를 멈추는 방법을 알아보겠습니다.</p>
+<p>그런데 민지의 스레드가 코어를 쓰며 계산하는 동안에는 운영체제도 그 코어에서 실행될 수 없습니다. 그럼 운영체제는 어떻게 다시 실행되어 코어를 다른 스레드에 넘길까요? 반대로 프로그램은 운영체제에 어떻게 일을 요청할까요? <a href="/dev-blog/os-syscall/">다음 글</a>에서는 프로그램이 커널에 일을 요청하는 방법과, 커널이 실행 중인 스레드를 멈추는 방법을 알아보겠습니다.</p>
 <section class="quiz">
 <h3>확인해 보기</h3>
 <details><summary>
